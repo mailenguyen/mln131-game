@@ -1,32 +1,222 @@
 [
   {
     "id": 1,
-    "question": "Thủ đô của Việt Nam là thành phố nào?",
-    "options": ["Đà Nẵng", "Hà Nội", "Thành phố Hồ Chí Minh", "Huế"],
+    "question": "Trong thời kỳ quá độ lên CNXH, gia đình Việt Nam được nhìn nhận là kiểu gia đình gì?",
+    "options": [
+      "Gia đình truyền thống",
+      "Gia đình quá độ",
+      "Gia đình cổ truyền",
+      "Gia đình hiện đại hoàn chỉnh"
+    ],
     "correctIndex": 1
   },
   {
     "id": 2,
-    "question": "Hành tinh nào trong Hệ Mặt Trời được mệnh danh là \"Hành tinh Đỏ\"?",
-    "options": ["Sao Hỏa", "Sao Kim", "Sao Mộc", "Sao Thổ"],
+    "question": "Mô hình gia đình nào đang trở nên rất phổ biến ở cả thành thị và nông thôn thay thế cho gia đình truyền thống?",
+    "options": [
+      "Gia đình đơn (gia đình hạt nhân)",
+      "Gia đình hỗn hợp nhiều thế hệ",
+      "Gia đình mở rộng",
+      "Gia đình mẫu hệ"
+    ],
     "correctIndex": 0
   },
   {
     "id": 3,
-    "question": "Nước biển có vị mặn chủ yếu do hợp chất nào?",
-    "options": ["Natri clorua (NaCl)", "Canxi cacbonat", "Kali nitrat", "Magie sunfat"],
-    "correctIndex": 0
+    "question": "Ưu điểm nổi bật nhất của việc thu nhỏ quy mô gia đình hiện nay là gì?",
+    "options": [
+      "Giảm bớt chi tiêu xã hội",
+      "Bình đẳng nam nữ và đời sống riêng tư được tôn trọng hơn",
+      "Xóa bỏ hoàn toàn giáo dục gia đình",
+      "Giúp các thế hệ gắn bó tình cảm bền chặt hơn"
+    ],
+    "correctIndex": 1
   },
   {
     "id": 4,
-    "question": "Bức tranh nổi tiếng \"Mona Lisa\" do ai sáng tác?",
-    "options": ["Vincent van Gogh", "Leonardo da Vinci", "Pablo Picasso", "Claude Monet"],
-    "correctIndex": 1
+    "question": "Mặt trái (tiêu cực) xuất hiện khi quy mô gia đình ngày càng thu nhỏ là:",
+    "options": [
+      "Tạo ra sự ngăn cách không gian, khó khăn trong việc gìn giữ tình cảm truyền thống",
+      "Kìm hãm sự phát triển của nền kinh tế hàng hóa",
+      "Làm gia tăng sự bất bình đẳng giữa nam và nữ",
+      "Gia tăng tình trạng kết hôn muộn"
+    ],
+    "correctIndex": 0
   },
   {
     "id": 5,
-    "question": "Ngày Quốc khánh của nước Việt Nam là ngày nào?",
-    "options": ["30/4", "2/9", "1/5", "19/5"],
+    "question": "Điểm biến đổi nổi bật trong chức năng tái sản xuất con người của gia đình Việt Nam hiện nay là gì?",
+    "options": [
+      "Việc sinh con hoàn toàn do tập quán quyết định",
+      "Tăng nhanh số con mong muốn ở mỗi cặp vợ chồng",
+      "Sinh đẻ được tiến hành chủ động, tự giác và chịu sự điều chỉnh của chính sách Nhà nước",
+      "Bắt buộc phải có con trai nối dõi tông đường"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 6,
+    "question": "Trong việc thực hiện chức năng kinh tế, gia đình Việt Nam đã trải qua 2 bước chuyển mang tính bước ngoặt, bước chuyển đầu tiên là:",
+    "options": [
+      "Từ kinh tế dịch vụ sang kinh tế tri thức",
+      "Từ kinh tế tự cấp tự túc thành kinh tế hàng hóa",
+      "Từ sản xuất cá thể sang hợp tác xã tập trung",
+      "Từ kinh tế thị trường sang kinh tế số"
+    ],
     "correctIndex": 1
+  },
+  {
+    "id": 7,
+    "question": "Bước chuyển mang tính bước ngoặt thứ hai trong chức năng kinh tế của gia đình Việt Nam là gì?",
+    "options": [
+      "Chuyển từ kinh tế nông nghiệp sang độc canh công nghiệp",
+      "Chuyển từ gia đình trực tiếp sản xuất sang chỉ đi làm thuê",
+      "Sản xuất hàng hóa đáp ứng thị trường quốc gia thành đáp ứng nhu cầu thị trường toàn cầu",
+      "Chuyển dịch toàn bộ sang mô hình kinh tế bao cấp"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 8,
+    "question": "Trong nền kinh tế thị trường hiện đại, xu hướng tiêu dùng của gia đình Việt Nam đang tiến tới điều gì?",
+    "options": [
+      "Tự sản xuất và tự tiêu dùng khép kín tại chỗ",
+      "Giảm bớt nhu cầu sử dụng dịch vụ công cộng",
+      "Tiêu dùng sản phẩm do người khác làm ra (sử dụng hàng hóa và dịch vụ xã hội)",
+      "Không còn là đơn vị tiêu dùng của xã hội"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 9,
+    "question": "Mối quan hệ giữa giáo dục gia đình và giáo dục xã hội ở Việt Nam hiện nay có sự chuyển đổi như thế nào?",
+    "options": [
+      "Giáo dục gia đình hoàn toàn thay thế giáo dục xã hội",
+      "Giáo dục xã hội bao trùm lên giáo dục gia đình",
+      "Giáo dục nhà trường không còn tác động đến cá nhân",
+      "Giáo dục xã hội và giáo dục gia đình tách rời tuyệt đối"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 10,
+    "question": "Xu hướng đầu tư cho giáo dục con cái trong các gia đình Việt Nam hiện nay là:",
+    "options": [
+      "Giảm chi phí tài chính, chỉ trông cậy vào gia đình",
+      "Sự đầu tư tài chính của gia đình cho giáo dục con cái tăng lên rõ rệt",
+      "Chỉ tập trung dạy các lễ nghi dòng họ, làng xã xưa",
+      "Không đầu tư các công cụ hội nhập thế giới"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 11,
+    "question": "Mặt tiêu cực trong việc thực hiện chức năng giáo dục của gia đình hiện nay là:",
+    "options": [
+      "Trẻ em bị ép buộc lao động kiếm sống quá sớm",
+      "Bố mẹ tự dạy học ở nhà mà không cho con đến trường",
+      "Vai trò giáo dục của gia đình có xu hướng giảm, dễ phó mặc cho nhà trường và xã hội",
+      "Giáo dục gia đình không còn dạy đạo đức làm người"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 12,
+    "question": "Trong thời kỳ quá độ, gia đình Việt Nam đang chuyển đổi trọng tâm từ đơn vị nào sang đơn vị nào?",
+    "options": [
+      "Từ đơn vị tôn giáo sang đơn vị tiêu dùng",
+      "Từ đơn vị giáo dục sang đơn vị pháp lý",
+      "Từ chủ yếu là đơn vị kinh tế sang chủ yếu là đơn vị tình cảm",
+      "Từ đơn vị quản lý sang đơn vị lao động cưỡng bức"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 13,
+    "question": "Xu hướng nào trong tương lai gần có nguy cơ làm cho đời sống tâm lý - tình cảm của trẻ em và người lớn kém phong phú hơn?",
+    "options": [
+      "Tỷ lệ gia đình có một con tăng lên",
+      "Tỷ lệ gia đình tam đại đồng đường gia tăng",
+      "Sự gia tăng của các trường nội trú",
+      "Xu hướng kết hôn với người nước ngoài"
+    ],
+    "correctIndex": 0
+  },
+  {
+    "id": 14,
+    "question": "Hiện nay trong xã hội Việt Nam xuất hiện ít nhất mấy kiểu mô hình gia đình xét theo vai trò làm chủ?",
+    "options": [
+      "1 kiểu duy nhất",
+      "2 kiểu",
+      "3 kiểu",
+      "4 kiểu"
+    ],
+    "correctIndex": 2
+  },
+  {
+    "id": 15,
+    "question": "Biểu hiện tiêu cực trong quan hệ hôn nhân và quan hệ vợ chồng thời kỳ quá độ là:",
+    "options": [
+      "Vợ chồng bình đẳng bàn bạc mọi việc",
+      "Gia tăng tỷ lệ ly hôn, ly thân, ngoại tình và sống thử không đăng ký kết hôn",
+      "Người vợ độc lập về kinh tế",
+      "Hôn nhân dựa trên cơ sở tình yêu tự nguyện"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 16,
+    "question": "Thách thức lớn nhất trong quan hệ giữa các thế hệ cùng chung sống hiện nay là gì?",
+    "options": [
+      "Tranh chấp quyền lực hành chính",
+      "Mâu thuẫn giữa lối sống, tư duy truyền thống của người già và phong cách hiện đại của giới trẻ",
+      "Trẻ em không chịu đi học văn hóa",
+      "Sự thiếu thốn về tư liệu sản xuất gia đình"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 17,
+    "question": "Giáo trình nêu ra bao nhiêu phương hướng cơ bản để xây dựng và phát triển gia đình Việt Nam trong thời kỳ quá độ?",
+    "options": [
+      "3 phương hướng",
+      "4 phương hướng",
+      "5 phương hướng",
+      "6 phương hướng"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 18,
+    "question": "Phương hướng đầu tiên có vai trò then chốt trong việc xây dựng và phát triển gia đình Việt Nam là gì?",
+    "options": [
+      "Phát triển nhanh các khu công nghiệp tập trung",
+      "Tăng cường sự lãnh đạo của Đảng, nâng cao nhận thức của xã hội về gia đình",
+      "Khuyến khích nhập khẩu toàn bộ mô hình gia đình phương Tây",
+      "Bãi bỏ hoàn toàn các phong tục cưới hỏi truyền thống"
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 19,
+    "question": "Phong trào quần chúng nào được xác định cần tiếp tục phát triển và nâng cao chất lượng để xây dựng gia đình no ấm, bình đẳng, tiến bộ, hạnh phúc?",
+    "options": [
+      "Phong trào \"Toàn dân bảo vệ an ninh Tổ quốc\"",
+      "Phong trào xây dựng \"Gia đình văn hóa\"",
+      "Phong trào \"Xóa đói giảm nghèo\"",
+      "Phong trào \"Học sinh 3 tốt\""
+    ],
+    "correctIndex": 1
+  },
+  {
+    "id": 20,
+    "question": "Quan điểm nào sau đây là đúng đắn khi xây dựng gia đình Việt Nam hiện nay?",
+    "options": [
+      "Khôi phục lại toàn bộ mô hình gia trưởng thời phong kiến",
+      "Bác bỏ hoàn toàn giá trị truyền thống để tiếp thu 100% văn hóa ngoại lai",
+      "Kế thừa các giá trị tốt đẹp của gia đình truyền thống, đồng thời tiếp thu những tiến bộ của nhân loại",
+      "Gia đình chỉ đóng vai trò kinh tế, không cần chú trọng giá trị văn hóa"
+    ],
+    "correctIndex": 2
   }
 ]
