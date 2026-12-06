@@ -1,0 +1,101 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #0b2a3a;
+  color: #fff;
+  font-family: theme('fontFamily.sans');
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+}
+
+button {
+  cursor: pointer;
+  font: inherit;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+canvas {
+  display: block;
+  touch-action: none;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-shadow {
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.text-shadow-lg {
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+}
+
+.glass {
+  background: rgba(10, 25, 41, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+}
+
+/* Subtle radial speed vignette shown during turbo */
+.speed-vignette {
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0) 55%, rgba(120, 220, 255, 0.35) 100%);
+}
+
+/* Bão Cát: warm haze + diagonal drifting sand streaks sweeping across the screen */
+.sandstorm {
+  background:
+    repeating-linear-gradient(
+      100deg,
+      rgba(255, 221, 160, 0) 0 26px,
+      rgba(255, 221, 160, 0.22) 26px 30px,
+      rgba(255, 221, 160, 0) 30px 58px,
+      rgba(255, 200, 130, 0.14) 58px 60px,
+      rgba(255, 221, 160, 0) 60px 96px
+    ),
+    radial-gradient(ellipse at center, rgba(214, 158, 80, 0.08) 40%, rgba(214, 158, 80, 0.4) 100%);
+  background-size: 220px 220px, 100% 100%;
+  animation: sand-drift 0.7s linear infinite;
+  mix-blend-mode: normal;
+}
+@keyframes sand-drift {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 220px 40px, 0 0; }
+}

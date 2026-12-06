@@ -1,0 +1,209 @@
+import { useStore } from '../store';
+
+/** Tiny WebAudio synth — no external audio assets needed. */
+class Sfx {
+  private ctx: AudioContext | null = null;
+
+  private ensure(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      try {
+        this.ctx = new Ctor();
+      } catch {
+        return null;
+      }
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => undefined);
+    return this.ctx;
+  }
+
+  /** Call from a user gesture so mobile browsers allow audio later */
+  unlock() {
+    this.ensure();
+  }
+
+  private tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0.2, delay = 0, slideTo?: number) {
+    if (useStore.getState().muted) return;
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
+  }
+
+  /**
+   * Filtered white-noise burst (no audio assets): `hp` / `lp` shape it — low-pass = watery splash /
+   * rumble, band-pass = whoosh / crackle. Attack and decay are exponential so it never clicks.
+   */
+  private noise(dur: number, gain = 0.2, hp = 200, lp = 6000, delay = 0, lpSlideTo?: number) {
+    if (useStore.getState().muted) return;
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const t0 = ctx.currentTime + delay;
+    const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = hp;
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(lp, t0);
+    if (lpSlideTo) lpf.frequency.exponentialRampToValueAtTime(Math.max(40, lpSlideTo), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(hpf).connect(lpf).connect(g).connect(ctx.destination);
+    src.start(t0);
+    src.stop(t0 + dur + 0.03);
+  }
+
+  /** Deep sub-bass boom: sine that dives from `freq` to `freq/3` with a long body */
+  private sub(freq: number, dur: number, gain = 0.3, delay = 0) {
+    this.tone(freq, dur, 'sine', gain, delay, Math.max(18, freq / 3));
+  }
+
+  correct() {
+    this.tone(660, 0.12, 'triangle', 0.22);
+    this.tone(990, 0.22, 'triangle', 0.22, 0.1);
+  }
+  wrong() {
+    this.tone(220, 0.22, 'sawtooth', 0.14);
+    this.tone(150, 0.3, 'sawtooth', 0.14, 0.12);
+  }
+  question() {
+    this.tone(880, 0.09, 'sine', 0.16);
+    this.tone(1175, 0.14, 'sine', 0.16, 0.11);
+  }
+  countdown() {
+    this.tone(523, 0.14, 'sine', 0.2);
+  }
+  go() {
+    this.tone(784, 0.4, 'sine', 0.24);
+    this.tone(1046, 0.5, 'sine', 0.18, 0.05);
+  }
+  turbo() {
+    this.tone(280, 0.4, 'sine', 0.16, 0, 950);
+  }
+  shield() {
+    this.tone(520, 0.3, 'triangle', 0.14, 0, 780);
+  }
+  finish() {
+    [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.2, i * 0.12));
+    this.tone(1318, 0.6, 'triangle', 0.18, 0.5);
+  }
+  tick() {
+    this.tone(1300, 0.035, 'square', 0.05);
+  }
+  hit() {
+    // log collision: dull thud
+    this.tone(150, 0.18, 'square', 0.12, 0, 60);
+    this.tone(90, 0.28, 'sine', 0.2, 0.02, 40);
+  }
+  rock() {
+    // rock impact: sharp stone crack + low thud
+    this.tone(2200, 0.03, 'square', 0.08, 0, 900);
+    this.tone(180, 0.12, 'square', 0.14, 0.01, 70);
+    this.tone(70, 0.3, 'sine', 0.22, 0.03, 35);
+  }
+  whirl() {
+    // whirlpool core: swirling downward sweep
+    this.tone(900, 0.5, 'sine', 0.12, 0, 180);
+    this.tone(600, 0.42, 'triangle', 0.06, 0.04, 120);
+  }
+  pad() {
+    // boost chevron: rising whoosh
+    this.tone(480, 0.28, 'sine', 0.16, 0, 1150);
+    this.tone(720, 0.2, 'triangle', 0.08, 0.05, 1400);
+  }
+  flip() {
+    this.tone(1200, 0.05, 'triangle', 0.1);
+    this.tone(1600, 0.07, 'triangle', 0.1, 0.05);
+  }
+  wind() {
+    // Bão Cát / Gió Tuyết gust: airy whoosh sweeping down then up
+    this.tone(900, 0.9, 'sawtooth', 0.035, 0, 300);
+    this.tone(420, 1.1, 'triangle', 0.05, 0.1, 700);
+  }
+  boom() {
+    // mine / meteor explosion: noise-like crack + deep thump
+    this.tone(1600, 0.05, 'square', 0.1, 0, 200);
+    this.tone(120, 0.35, 'sawtooth', 0.16, 0.01, 40);
+    this.tone(55, 0.5, 'sine', 0.24, 0.03, 28);
+  }
+  jump() {
+    // wave ramp: springy upward sweep
+    this.tone(300, 0.3, 'sine', 0.18, 0, 900);
+    this.tone(600, 0.25, 'triangle', 0.1, 0.05, 1300);
+  }
+  ice() {
+    // ice strip: crystalline glide
+    this.tone(1500, 0.18, 'triangle', 0.1, 0, 2100);
+    this.tone(2200, 0.22, 'sine', 0.07, 0.08, 2600);
+  }
+  // ---- combat (Request #8, layers boosted in #10) ----
+  fire() {
+    // Tên Lửa Nước launch: crisp high-pressure water-jet whoosh + a short thump as it leaves the beak
+    this.noise(0.42, 0.16, 500, 7000, 0, 900);
+    this.tone(200, 0.38, 'sawtooth', 0.1, 0, 1500);
+    this.tone(900, 0.25, 'sine', 0.06, 0.04, 1900);
+    this.tone(90, 0.12, 'sine', 0.18, 0, 50);
+  }
+  rocketBlast() {
+    // Tên Lửa Nước impact: sub-bass boom + cracking water burst + splash tail
+    this.sub(120, 0.75, 0.34, 0.01);
+    this.tone(1600, 0.05, 'square', 0.1, 0, 180);
+    this.tone(140, 0.4, 'sawtooth', 0.14, 0.01, 38);
+    this.noise(0.55, 0.2, 180, 5200, 0, 500);
+    this.noise(0.35, 0.08, 2500, 9000, 0.05, 3000);
+  }
+  bump(heavy: boolean) {
+    // Đẩy Nhau: soft rubbery thud (heavier when rammed by a boosted duck)
+    this.tone(heavy ? 140 : 220, heavy ? 0.18 : 0.1, 'sine', heavy ? 0.22 : 0.14, 0, heavy ? 70 : 120);
+    this.tone(700, 0.05, 'square', 0.05, 0);
+  }
+  sonic() {
+    // Súng Sóng Âm: rising vibrato quack-wave — now with a sub thump and a water whoosh under it
+    this.tone(300, 0.5, 'sawtooth', 0.12, 0, 1100);
+    this.tone(450, 0.45, 'square', 0.04, 0.05, 1500);
+    this.sub(110, 0.45, 0.22, 0.02);
+    this.noise(0.5, 0.1, 300, 4200, 0.03, 700);
+  }
+  egg() {
+    // Thả Trứng Gai: soft plop
+    this.tone(500, 0.12, 'sine', 0.12, 0, 200);
+    this.tone(180, 0.15, 'triangle', 0.08, 0.06, 90);
+  }
+  eggBurst() {
+    // Thả Trứng Gai trip: fiery crack + sub thump + shell-shatter crackle
+    this.sub(130, 0.5, 0.3, 0.01);
+    this.tone(2200, 0.04, 'square', 0.09, 0, 600);
+    this.tone(170, 0.3, 'sawtooth', 0.13, 0.01, 45);
+    this.noise(0.4, 0.18, 900, 8000, 0.01, 1200);
+  }
+  warp(volume = 1) {
+    // Cổng Dịch Chuyển: rising shimmer (violet) into a deep whoosh, then a soft arrival chime
+    this.tone(220, 0.55, 'sine', 0.14 * volume, 0, 1600);
+    this.tone(440, 0.5, 'triangle', 0.08 * volume, 0.04, 2400);
+    this.noise(0.6, 0.12 * volume, 120, 9000, 0, 400);
+    this.sub(90, 0.5, 0.2 * volume, 0.08);
+    this.tone(1320, 0.18, 'sine', 0.06 * volume, 0.45, 1980);
+  }
+}
+
+export const sfx = new Sfx();

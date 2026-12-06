@@ -1,0 +1,32 @@
+[
+  {
+    "id": 1,
+    "question": "Thủ đô của Việt Nam là thành phố nào?",
+    "options": ["Đà Nẵng", "Hà Nội", "Thành phố Hồ Chí Minh", "Huế"],
+    "correctIndex": 1
+  },
+  {
+    "id": 2,
+    "question": "Hành tinh nào trong Hệ Mặt Trời được mệnh danh là \"Hành tinh Đỏ\"?",
+    "options": ["Sao Hỏa", "Sao Kim", "Sao Mộc", "Sao Thổ"],
+    "correctIndex": 0
+  },
+  {
+    "id": 3,
+    "question": "Nước biển có vị mặn chủ yếu do hợp chất nào?",
+    "options": ["Natri clorua (NaCl)", "Canxi cacbonat", "Kali nitrat", "Magie sunfat"],
+    "correctIndex": 0
+  },
+  {
+    "id": 4,
+    "question": "Bức tranh nổi tiếng \"Mona Lisa\" do ai sáng tác?",
+    "options": ["Vincent van Gogh", "Leonardo da Vinci", "Pablo Picasso", "Claude Monet"],
+    "correctIndex": 1
+  },
+  {
+    "id": 5,
+    "question": "Ngày Quốc khánh của nước Việt Nam là ngày nào?",
+    "options": ["30/4", "2/9", "1/5", "19/5"],
+    "correctIndex": 1
+  }
+]

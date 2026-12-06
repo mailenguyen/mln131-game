@@ -1,0 +1,15 @@
+{
+  "name": "duck-racing-quiz",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Đua Vịt Ôn Tập — real-time multiplayer 3D duck racing + timed trivia (React · Three.js · Socket.io)",
+  "scripts": {
+    "setup": "npm install --prefix client && npm install --prefix server",
+    "dev": "node scripts/dev.mjs",
+    "dev:client": "npm run dev --prefix client",
+    "dev:server": "npm run dev --prefix server",
+    "build": "npm run build --prefix client",
+    "start": "npm run start --prefix server",
+    "typecheck": "npm run typecheck --prefix client && npm run typecheck --prefix server"
+  }
+}
