@@ -275,6 +275,7 @@ export function HUD() {
   const fx = useStore((s) => s.fx);
   const shieldUntil = useStore((s) => s.shieldUntil);
   const quiz = useStore((s) => s.quiz);
+  const cards = useStore((s) => s.cards);
   const nextQuizAt = useStore((s) => s.nextQuizAt);
   const toasts = useStore((s) => s.toasts);
   const room = useStore((s) => s.room);
@@ -398,7 +399,8 @@ export function HUD() {
           </button>
         </div>
         <ProgressTrack players={standings} myId={myId} halfWidth={payload.halfWidth} />
-        {nextQuizSec !== null && !quiz && racing && !result && !finished && (
+        {/* Request #12: shown once the cards are gone — the countdown to the next question starts right after the pick */}
+        {nextQuizSec !== null && !quiz && !cards && racing && !result && !finished && (
           <div className="rounded-full bg-slate-900/60 px-3 py-1 text-xs font-semibold text-white/85 ring-1 ring-white/10">
             ❓ Câu hỏi tiếp theo sau <span className="tabular text-duck-300">{nextQuizSec}s</span>
           </div>

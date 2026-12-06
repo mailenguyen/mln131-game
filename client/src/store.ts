@@ -405,6 +405,9 @@ export const useStore = create<GameState>((set, get) => ({
     const modalOpen = !!s.quiz;
     set({
       quiz: null,
+      // Request #12: the countdown is known from the result on (window bound now, tightened by quiz:ended once
+      // everyone has picked); the HUD only shows it once the cards are gone, i.e. right after the pick
+      nextQuizAt: typeof p.nextQuizAt === 'number' ? toLocal(p.nextQuizAt) : s.nextQuizAt,
       flash: modalOpen ? nextFlash(p.correct ? 'good' : 'bad') : s.flash,
       cards:
         p.cards && p.cards.length > 0

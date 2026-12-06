@@ -58,7 +58,6 @@ import {
   OBSTACLE_COOLDOWN_MS,
   PAD_DURATION_MS,
   PAD_SPEED_MULT,
-  QUIZ_EARLY_CLOSE_DELAY_MS,
   riverHalfWidth,
   QUIZ_INTERVAL_MS,
   QUIZ_WINDOW_MS,
@@ -857,7 +856,9 @@ export class Room {
     if (typeof kind !== 'string' || !offer.pool.includes(kind as EffectKind)) return false;
     this.clearOfferTimer(p);
     p.cardOffer = null;
-    this.applyCard(p, kind as EffectKind, pickId, Date.now(), false);
+    const now = Date.now();
+    this.applyCard(p, kind as EffectKind, pickId, now, false);
+    this.maybeCloseQuiz(now); // Request #12: the countdown starts as soon as the last human has chosen a card
     return true;
   }
 
@@ -1544,6 +1545,18 @@ export class Room {
   private endQuiz(now: number) {
     const m = this.match!;
     const quiz = m.quiz!;
+    const nextQuizAt = now + QUIZ_EVERY_MS;
+    // bots still "thinking" when the question closes answer right away with their planned result (the earlier
+    // close of Request #12 must not turn them into timeouts)
+    for (const id of m.participants) {
+      const p = this.players.get(id);
+      if (!p || !p.isBot || p.finished || !p.bot || quiz.answered.has(id)) continue;
+      const idx = p.bot.willBeCorrect ? quiz.q.correctIndex : pick(quiz.q.options.map((_, i) => i).filter((i) => i !== quiz.q.correctIndex));
+      quiz.answered.set(id, idx);
+      p.stats.total += 1;
+      if (idx === quiz.q.correctIndex) p.stats.correct += 1;
+      this.offerCards(p, idx === quiz.q.correctIndex, now);
+    }
     m.quiz = null;
     for (const id of m.participants) {
       const p = this.players.get(id);
@@ -1559,11 +1572,12 @@ export class Room {
           timeout: true,
           cards: p.cardOffer?.pool ?? [],
           pickId,
+          nextQuizAt,
         };
         this.io.to(p.socketId).emit('quiz:result', result);
       }
     }
-    m.nextQuizAt = now + QUIZ_EVERY_MS;
+    m.nextQuizAt = nextQuizAt;
     this.io.to(this.matchRoom).emit('quiz:ended', {
       questionId: quiz.q.id,
       correctIndex: quiz.q.correctIndex,
@@ -1592,17 +1606,14 @@ export class Room {
         timeout: false,
         cards: p.cardOffer?.pool ?? [],
         pickId,
+        // earliest-latest estimate: the window bound shrinks to "last card picked + interval" once everyone is done
+        nextQuizAt: quiz.endsAt + QUIZ_EVERY_MS,
       };
       this.io.to(p.socketId).emit('quiz:result', result);
     }
 
-    // Close the quiz early once every human has answered (keeps the race flowing).
-    const humans = [...m.participants]
-      .map((id) => this.players.get(id))
-      .filter((q): q is Player => !!q && !q.isBot && !q.finished);
-    if (humans.length > 0 && humans.every((h) => quiz.answered.has(h.id))) {
-      quiz.endsAt = Math.min(quiz.endsAt, now + QUIZ_EARLY_CLOSE_DELAY_MS);
-    }
+    // Request #12: close as soon as every connected human has answered and picked a card (see maybeCloseQuiz).
+    this.maybeCloseQuiz(now);
   }
 
   // ------------------------------------------------------- mystery cards
@@ -1643,7 +1654,28 @@ export class Room {
     p.cardOffer = null;
     p.offerTimer = null;
     if (this.status !== 'racing' || !this.match) return;
-    this.applyCard(p, pick(offer.pool), pickId, Date.now(), true);
+    const now = Date.now();
+    this.applyCard(p, pick(offer.pool), pickId, now, true);
+    this.maybeCloseQuiz(now);
+  }
+
+  /**
+   * Request #12 — the question closes (and the QUIZ_INTERVAL_MS countdown to the next one starts) as soon as
+   * every CONNECTED human still racing has answered AND resolved the card offer (picked, auto-picked after
+   * CARD_PICK_MS, or the server fallback) — i.e. right after the last card is chosen, never gated by a
+   * buff/debuff duration. Disconnected humans and finished racers don't hold it open; the QUIZ_WINDOW_MS answer
+   * window stays the hard bound for anyone still reading.
+   */
+  private maybeCloseQuiz(now: number) {
+    const m = this.match;
+    const quiz = m?.quiz;
+    if (!m || !quiz) return;
+    const waiting = [...m.participants].some((id) => {
+      const p = this.players.get(id);
+      if (!p || p.isBot || p.finished || !p.connected) return false;
+      return !quiz.answered.has(id) || p.cardOffer !== null;
+    });
+    if (!waiting) quiz.endsAt = Math.min(quiz.endsAt, now);
   }
 
   private applyCard(p: Player, kind: EffectKind, pickId: number, now: number, auto: boolean) {

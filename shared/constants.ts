@@ -4,8 +4,9 @@ import type { AccessoryId, EffectKind } from './types';
 export const MATCH_DURATION_MS = 300_000; // hard 5-minute limit
 export const COUNTDOWN_MS = 3_000; // 3-2-1 before racing starts
 export const QUIZ_INTERVAL_MS = 7_000; // every 7s of ACTIVE racing a question pops (Request #10)
-export const QUIZ_WINDOW_MS = 20_000; // 20s to answer
-export const QUIZ_EARLY_CLOSE_DELAY_MS = 1_500; // close early once everyone answered
+export const QUIZ_WINDOW_MS = 20_000; // 20s to answer (hard bound while someone is still reading)
+// Request #12: the question closes as soon as every connected human has picked a card → the countdown starts
+// right after the last pick (was: 1.5 s after the last answer, whichever came first with the window above)
 export const QUIZ_FLASH_MS = 350; // green/red flash when the modal closes
 export const RECONNECT_GRACE_MS = 15_000;
 

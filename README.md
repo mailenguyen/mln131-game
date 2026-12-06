@@ -115,6 +115,12 @@ the top bar (no tutorial text) and a full-screen veil whose opacity follows the 
   for all players simultaneously, with a **20 s** answer window (`QUIZ_WINDOW_MS`, server-authoritative — the
   countdown and the hairline progress bar both count `20s → 0s`). Answer with **`1–4`** (also the numeric keypad)
   or click/tap an option — arrows and `A / D` are reserved for steering and can never trigger an answer.
+- **Đếm ngược bắt đầu ngay sau khi chọn bài (Update #12).** The question closes the moment every connected player has
+  answered **and picked a card** (auto-pick at 3 s / server fallback 4.5 s), so the `❓ Câu hỏi tiếp theo sau Ns`
+  countdown starts right after the last card is chosen — it is never tied to the buff/debuff duration. In a solo
+  room that is *your* pick: next question = pick + 7 s. Disconnected tabs and finished racers never hold a question
+  open; while slower players are still reading, the badge shows the honest window-bound time (≤ 20 s + 7 s) and
+  tightens to 7 s as soon as they pick.
 - **Không che đường khi hiện câu hỏi.** The question is a compact, low-profile **wide banner docked directly under
   the progress bar** (`top-[118px]`, `max-w-3xl`, `bg-white/70 + backdrop-blur-sm`) — the whole middle corridor
   (your duck → lane → incoming rocks, logs, whirlpools) stays completely clear.
@@ -287,9 +293,9 @@ server/                 Node + Socket.io (authoritative)
   src/index.ts          Express static + Socket.io bootstrap
   src/rooms.ts          Room / match state machine, quiz scheduler, card offers, bots, obstacle sim, duck bumps + projectiles, portal teleports, rankings
   src/handlers.ts       Socket event handlers & permissions (host-only actions)
-  test/e2e.mjs          End-to-end protocol test (71 checks + --timeout-mode + --combat-mode 55; TEST_HOOKS=1 enables test:finishBot / test:armWeapon / test:resetFighter / test:portal / test:portalCooldown / test:portalSites)
-  test/layout.test.mjs  River generator + constants + portals + render-budget unit test (109 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
-  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / particle cap, mine look, #10 FX screenshots)
+  test/e2e.mjs          End-to-end protocol test (74 checks + --timeout-mode + --combat-mode 55; TEST_HOOKS=1 enables test:finishBot / test:armWeapon / test:resetFighter / test:portal / test:portalCooldown / test:portalSites)
+  test/layout.test.mjs  River generator + constants + portals + render-budget + quiz-pacing unit test (113 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
+  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / particle cap, quiz pacing #12, mine look, #10 FX screenshots)
 scripts/dev.mjs         Runs server + client together for development
 ```
 
@@ -337,7 +343,7 @@ Two ways to use your own bank:
 | ← | `match:start` | lanes, track size, countdown/end timestamps, **`seed`** for the shared river layout (`resume` on reconnect) |
 | ← | `players:states` ~15 Hz | snapshot incl. active effects & shield |
 | ← | `quiz:question` / `quiz:ended` | synchronized quiz lifecycle |
-| ← | `quiz:result` | sent to *you* on answer/timeout: `correct`, `correctIndex`, **`cards[3]`** (buff or debuff pool), `pickId` — no instant effect anymore |
+| ← | `quiz:result` | sent to *you* on answer/timeout: `correct`, `correctIndex`, **`cards[3]`** (buff or debuff pool), `pickId`, `nextQuizAt` (#12) — no instant effect anymore |
 | ← | `cards:applied` | confirmation after a pick (or the server's 4.5 s auto-pick): `effect`, `blocked`, `targetNickname`, `auto` |
 | ← | `effect:applied` | siphon victim / shield block / combat stun (`stun`, `by`) & combat slow (`slow`, `durationMs` 3200 = rocket, 2500 = sonic) / weapon armed (`durationMs 0`) / sonic recoil (`recoil`, `durationMs 1200`, `by` = shooter) |
 | ← | `combat:spawn` `{id, kind: rocket\|sonic\|egg, ownerId, x, z, targetId, heading?, t}` (`heading` = rocket launch direction, 0 = forward, ±π = rear-lock) · `combat:remove` `{id, x, z, hit, victimId}` · `combat:hit` `{kind, victimId, byId, x, z, blocked, push}` | server-side projectiles & hits → rockets/eggs/ripples/bursts on every client |
@@ -370,7 +376,11 @@ Server env overrides (handy for testing): `PORT`, `MATCH_DURATION_MS`, `QUIZ_INT
 
 Design notes:
 - *Every 7 s of active racing* (Update #10, was 10 s): the question scheduler only counts time while no question is open, so
-  buffs actually matter; once every human has answered the window closes early (1.5 s) to keep the race flowing.
+  buffs actually matter. **Update #12**: the window closes as soon as every *connected* human has answered **and
+  resolved the card offer** (`maybeCloseQuiz`), i.e. the countdown starts at the last pick — not 1.5 s after the last
+  answer and never after a buff/debuff duration; bots still thinking at that point answer with their planned result
+  instead of timing out, and the client already gets a `nextQuizAt` estimate with `quiz:result` so the badge can
+  show the (window-bound) wait while slower players read.
 - *Cards instead of instant effects*: the result only tells you right/wrong; the actual buff/debuff comes from the
   card you pick, so a correct answer is never wasted and a wrong one still lets you see what hit you. The client
   auto-picks at 3 s, the server falls back to a random card at 4.5 s (stalled tab / disconnect).
@@ -423,7 +433,7 @@ Design notes:
 
 ```bash
 cd server
-node --import tsx test/layout.test.mjs                              # river generator: determinism, multi-gap waves, scaling 2→30 players, bounds, hit tests, moving/crossing logs, mines, paddles, ice strips, ramps, biome zone rules, wind/meteor determinism, card pools & combat constants, mine look, #9 weapon persistence / rear-lock / 360° sonic / mud overlay wiring, #10 1800 m scaling (waves ×1.5, 4 biomes, meteors) + portals (deterministic sites, 2 s warning → 8 s active cycle, catch radius, 50/30/20 odds, outcome ranges, finish/start clamps, toasts) + FX wiring + #11 render budget (no <Html> labels, sprite pools, dpr ≤ 1.5, no shadow maps, window culling, shared geometry, particle cap, snapshot cadence / rounding) (109 checks)
+node --import tsx test/layout.test.mjs                              # river generator: determinism, multi-gap waves, scaling 2→30 players, bounds, hit tests, moving/crossing logs, mines, paddles, ice strips, ramps, biome zone rules, wind/meteor determinism, card pools & combat constants, mine look, #9 weapon persistence / rear-lock / 360° sonic / mud overlay wiring, #10 1800 m scaling (waves ×1.5, 4 biomes, meteors) + portals (deterministic sites, 2 s warning → 8 s active cycle, catch radius, 50/30/20 odds, outcome ranges, finish/start clamps, toasts) + FX wiring + #11 render budget (no <Html> labels, sprite pools, dpr ≤ 1.5, no shadow maps, window culling, shared geometry, particle cap, snapshot cadence / rounding) + #12 quiz pacing (close on the last card pick, `nextQuizAt` in `quiz:result`, badge only after the cards) (113 checks)
 
 PORT=3002 MATCH_DURATION_MS=90000 QUIZ_INTERVAL_MS=1500 TEST_HOOKS=1 node --import tsx src/index.ts &
 TEST_URL=http://localhost:3002 node test/e2e.mjs                 # lobby, quiz → cards, shield block, auto-pick, wobble, obstacles seed, 1st place ≠ end, finished players frozen out of quizzes, all-finished → podium, restart, rejoin, host migration (68 checks)
@@ -433,6 +443,7 @@ TEST_URL=http://localhost:3002 node test/e2e.mjs --timeout-mode  # 5-minute-limi
 TEST_URL=http://localhost:3002 node test/e2e.mjs --combat-mode   # Requests #8–#9: duck bumps + 0.8 s immunity + heavy ram, rocket (cone targeting, 1.2 s stun + −20 % slow, single-shot, miss expiry, shield absorb, **rear-lock when you lead**, straight shot when alone), sonic (shove + −30 % slow for 2.5 s, out-of-range, **360° hits a duck behind**, **shooter recoil effect**), thorny egg (drop, owner-safe, trip → 1.5 s stun), 5-card pools + 20 % egg, Rò Rỉ / **Mù Đường 4 s**, **armed weapon persists ≥ 20 s across quiz rounds until fired**, #10 **portals** (17 sites on the 1 800 m track, 24 forced jumps inside every bound, `portal:teleport` broadcast shape, all three outcomes occur, forward warp 70 m before the line lands exactly 50 m before it, no negative progress, 3.5 s cooldown blocks a second jump then re-arms, a client-requested jump through a gate it is not inside is rejected, plain backward progress still discarded) (55 checks) — run it against a DEFAULT 5-minute server, not the shortened one
 PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # in-browser combat probe (Playwright; see header) (2 pages = host + guest): bump + BUMP! sprite label in view (no DOM) + 0.8 s immunity, Space → rocket armed/homed/hit (stun + slow toasts, single-shot), 360° sonic shove + slow + recoil timer, egg drop → trip, Mù Đường (10 splats, opacity ≥ 0.93, ≥ 55 % sightline coverage, hand-wipe), Rò Rỉ −20 %, rear-lock rocket stuns a pursuer 12 m behind, remote weapon badge, #10 rocket FX (muzzle flash + camera kick on launch, blast + cyan flash + shake + BÙM! on impact), sonic FX (≥ 2 rings visible, recoil shake, victim white flash), egg burst, portal (telegraph ring + vortex torus render, forced warp moves the local duck, grace + cooldown + warp flash + toast + departure/arrival bursts), #11 self-markers (no `· Bạn` DOM pill, halo + chevron + crown + rim under the sightline), opponent tags (shown 10 m ahead · hidden 60 m ahead · hidden behind · faded over the centre lane), strict 100-particle cap (19 steps)
 PW_DIR=/tmp/pw node test/probes/fx-shots.probe.mjs                 # #10 FX screenshots (82–89): freezes each burst mid-animation so the 1–2 fps headless renderer lands inside it
+PW_DIR=/tmp/pw node test/probes/quiz-pacing.probe.mjs               # #12 quiz pacing (default 7 s server): no badge while the cards are up, quiz:ended ≤ 1 s after the pick, badge 3–7 s right after the cards, next question ≈ 7 s after the pick (2 rounds, screenshot 93)
 node test/probes/mine-look.probe.mjs                              # mine look: body emissive blinks 0.15 ↔ 1.0 on a 1.1 s cadence, lit/dark screenshots
 PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # also writes screenshots 90 (self-markers) and 91 (opponent tag)
 ```
@@ -441,6 +452,15 @@ PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # also writes 
 
 ## 📝 Changelog
 
+- **Update #12** — **The countdown to the next question starts right after the card pick.** The question now closes
+  as soon as every *connected* player has answered and resolved the card offer (`maybeCloseQuiz`), so
+  `nextQuizAt = last pick + 7 s` instead of "last answer + 1.5 s + 7 s" or the 20 s window; disconnected tabs and
+  finished racers no longer hold a question open; bots still thinking at the close answer instead of timing out;
+  `quiz:result` carries a `nextQuizAt` estimate and the HUD badge shows only once the cards are gone (never during
+  the pick, never over the question). Buff/debuff durations never affected the schedule — the old badge simply
+  appeared late, after the buff had run out, which looked like it. Also: two pre-existing flaky portal checks in
+  `--combat-mode` (re-park rejected by the anti-regression rule / a lateral roll before the clamp test) and a
+  late-registered guest waiter in the weapon-persistence loop made deterministic.
 - **Update #11** — **60 FPS budget + self-markers**: the local duck's floating `… · Bạn` pill is gone — a flat golden
   waterline halo with a forward chevron, a compact golden crown and a warm rim highlight mark *you* (all under the
   sightline); opponent tags are pooled sprites for the closest 6 ducks within 45 m ahead only, fading over the centre

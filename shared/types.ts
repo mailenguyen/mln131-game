@@ -259,6 +259,8 @@ export interface QuizResultPayload {
   timeout: boolean;
   cards: EffectKind[]; // 3 face-down cards (buffs if correct, debuffs otherwise)
   pickId: number;
+  /** Server time (ms) of the next question — Request #12: the countdown to it starts once the last card is picked */
+  nextQuizAt: number;
 }
 
 export interface CardsPickPayload {

@@ -498,6 +498,26 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
       C.SNAPSHOT_INTERVAL_MS >= 66 && C.SNAPSHOT_INTERVAL_MS <= 83 && /const r2 = \(v: number\) => Math\.round\(v \* 100\) \/ 100/.test(rooms) && /x: r2\(p\.x\)/.test(rooms) && /speed: r2\(p\.speed\)/.test(rooms) && /'players:states'/.test(rooms));
   }
 
+  // ---- Request #12: the countdown to the next question starts right after the card pick ----
+  {
+    const C = await import('../../shared/constants.ts');
+    const { readFileSync } = await import('node:fs');
+    const rooms = readFileSync(new URL('../src/rooms.ts', import.meta.url), 'utf8');
+    const types = readFileSync(new URL('../../shared/types.ts', import.meta.url), 'utf8');
+    const store = readFileSync(new URL('../../client/src/store.ts', import.meta.url), 'utf8');
+    const hud = readFileSync(new URL('../../client/src/components/HUD.tsx', import.meta.url), 'utf8');
+    check('#12 a question closes once every CONNECTED human has answered and resolved the card offer (maybeCloseQuiz: picks + fallback), never on a timer after the last answer',
+      /private maybeCloseQuiz\(now: number\)/.test(rooms) && /!quiz\.answered\.has\(id\) \|\| p\.cardOffer !== null/.test(rooms) && /p\.isBot \|\| p\.finished \|\| !p\.connected\) return false/.test(rooms)
+      && /this\.maybeCloseQuiz\(now\); \/\/ Request #12: the countdown starts as soon as the last human has chosen a card/.test(rooms) && /this\.maybeCloseQuiz\(now\);\n  \}\n\n  \/\*\*\n   \* Request #12/.test(rooms) && /QUIZ_EARLY_CLOSE_DELAY_MS/.test(rooms) === false && !('QUIZ_EARLY_CLOSE_DELAY_MS' in C));
+    check('#12 the countdown is anchored to that close: nextQuizAt = close + QUIZ_INTERVAL_MS, and quiz:result already carries nextQuizAt (window bound + interval)',
+      /m\.nextQuizAt = nextQuizAt;/.test(rooms) && /const nextQuizAt = now \+ QUIZ_EVERY_MS;/.test(rooms) && (rooms.match(/nextQuizAt,\n\s*\};\n\s*this\.io\.to\(p\.socketId\)\.emit\('quiz:result'/g) ?? []).length === 1
+      && /nextQuizAt: quiz\.endsAt \+ QUIZ_EVERY_MS,/.test(rooms) && /nextQuizAt: number;\/\*\* Server time \(ms\) of the next question/.test(types) === false && /nextQuizAt: number;/.test(types));
+    check('#12 bots still thinking when the question closes answer with their planned result instead of becoming timeouts',
+      /bots still "thinking" when the question closes answer right away/.test(rooms) && /if \(!p \|\| !p\.isBot \|\| p\.finished \|\| !p\.bot \|\| quiz\.answered\.has\(id\)\) continue;/.test(rooms) && /this\.offerCards\(p, idx === quiz\.q\.correctIndex, now\);/.test(rooms));
+    check('#12 client: quiz:result stores nextQuizAt, the HUD countdown shows only once the cards are gone (right after the pick) and never during the question',
+      /nextQuizAt: typeof p\.nextQuizAt === 'number' \? toLocal\(p\.nextQuizAt\) : s\.nextQuizAt,/.test(store) && /nextQuizSec !== null && !quiz && !cards && racing && !result && !finished/.test(hud) && /const cards = useStore\(\(s\) => s\.cards\);/.test(hud));
+  }
+
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} layout checks passed`);
 process.exit(process.exitCode ?? 0);

@@ -181,6 +181,13 @@ async function main() {
   const hostResultP = waitFor(host, 'quiz:result', 5000);
   host.emit('quiz:answer', { questionId: q1.questionId, index: correctIdx });
   const hostResult = await hostResultP;
+  // ---- Request #12: the countdown to the next question is tied to the card picks, not to the answer window ----
+  const hostNextIn = hostResult.nextQuizAt - Date.now();
+  check(
+    '#12 quiz:result carries nextQuizAt (window bound + interval while the guest is still answering)',
+    Number.isFinite(hostResult.nextQuizAt) && hostNextIn > 15000 && hostNextIn < 23000,
+    `next question in ~${hostNextIn}ms`,
+  );
   check(
     'correct answer → result + 3 buff cards, no instant effect',
     hostResult.correct === true &&
@@ -233,6 +240,12 @@ async function main() {
   check('second pick for the same offer is ignored', dupSpy.got.length === 0);
   dupSpy.stop();
 
+  // the host has answered + picked, the guest has answered but NOT picked → the question must stay open
+  const endedEarly = spy(host, 'quiz:ended');
+  await sleep(700);
+  check('#12 question stays open while a connected human has not picked a card yet', endedEarly.got.length === 0);
+  endedEarly.stop();
+
   // prefer a plain debuff (stun/slow/wobble) so the snapshot assertion below is meaningful
   const guestPick = prefer(guestResult, 'stun', SIMPLE_DEBUFFS);
   const guestApplied = await pickCard(guest, guestResult, guestPick);
@@ -242,9 +255,16 @@ async function main() {
     JSON.stringify(guestApplied),
   );
 
+  const lastPickAt = Date.now();
   const ended = await waitFor(host, 'quiz:ended', 6000);
-  check('quiz ends early once humans answered', ended.answeredCount >= 2 && ended.totalCount === 3, `answered=${ended.answeredCount}/${ended.totalCount}`);
-  check('next quiz scheduled', ended.nextQuizAt > ended.serverNow);
+  const endedAfterPick = Date.now() - lastPickAt;
+  check('#12 quiz ends as soon as the LAST human has picked a card', ended.answeredCount >= 2 && ended.totalCount === 3, `answered=${ended.answeredCount}/${ended.totalCount}`);
+  check('#12 …within a second of that pick (no 20 s window, no extra delay)', endedAfterPick < 1000, `${endedAfterPick}ms after the pick`);
+  check(
+    '#12 countdown to the next question starts at the last pick (= QUIZ_INTERVAL_MS from now)',
+    Math.abs(ended.nextQuizAt - ended.serverNow - 1500) <= 50 && ended.nextQuizAt - lastPickAt <= 1500 + endedAfterPick,
+    `nextQuizAt-serverNow=${ended.nextQuizAt - ended.serverNow}ms`,
+  );
 
   // snapshot should carry effects
   const snap2 = await waitFor(host, 'players:states', 5000, (p) =>
@@ -810,9 +830,13 @@ async function combatMode() {
   // keep answering the quizzes that arrive meanwhile — never with a weapon card, so the slot is not replaced
   let holdRounds = 0;
   while (Date.now() - holdT0 < 21500) {
-    const q = await waitFor(host, 'quiz:question', 25000).catch(() => null);
+    // both question waiters go up BEFORE the first await: with Request #12 the question stays open until the
+    // guest picks, so a guest waiter registered late would only fire on the NEXT question — by then the 4.5 s
+    // fallback has consumed this offer and the pick would be rejected
+    const qP = waitFor(host, 'quiz:question', 25000).catch(() => null);
+    const gqP = waitFor(guest, 'quiz:question', 25000).catch(() => null);
+    const q = await qP;
     if (!q) break;
-    const gqP = waitFor(guest, 'quiz:question', 25000, (p) => p.questionId === q.questionId).catch(() => null);
     const hrP = waitFor(host, 'quiz:result', 5000);
     const grP = waitFor(guest, 'quiz:result', 5000);
     host.emit('quiz:answer', { questionId: q.questionId, index: 0 });
@@ -859,7 +883,11 @@ async function combatMode() {
     const tp = r.data;
     kinds[tp.kind]++;
     seenBroadcast++;
-    if (tp.kind === 'forward' && !(tp.dz >= 20 - 0.11 && tp.dz <= 45 + 0.11)) boundsOk = false;
+    // the anti-regression check rejects the re-park above when the host arrives here past 0.6, so a forward-heavy
+    // roll can reach the clamp zone: from there a forward warp is legitimately shortened by the finish clamp
+    const pre = -tp.fromZ / L;
+    const clampReachable = pre + 45 / L > 1 - 50 / L - 1e-9;
+    if (tp.kind === 'forward' && !(tp.dz >= 20 - 0.11 && tp.dz <= 45 + 0.11) && !clampReachable) boundsOk = false;
     if (tp.kind === 'lateral' && !(tp.dz >= -0.11 && tp.dz <= 12 + 0.11)) boundsOk = false;
     if (tp.kind === 'back' && !(tp.dz <= -15 + 0.11 && tp.dz >= -28 - 0.11) && tp.dz !== 0) boundsOk = false; // 0 only when clamped at the start
     if (1 - tp.progress < 50 / L - 1e-9 && tp.kind !== 'back' && tp.kind !== 'lateral') boundsOk = false;
@@ -883,7 +911,11 @@ async function combatMode() {
     await sleep(120);
     clampRes = (await emitAck(guest, 'test:portal', { playerId: guestId, siteId: sites.data[i % sites.data.length].id })).data;
   }
-  check('forward warp 70 m before the line is clamped to land exactly 50 m before it', !!clampRes && clampRes.kind === 'forward' && Math.abs(clampRes.dz - 20) < 0.2 && Math.abs((1 - clampRes.progress) * L - 50) < 0.3, clampRes ? `${clampRes.kind} dz=${clampRes.dz} → ${Math.round((1 - clampRes.progress) * L)} m to go` : 'no forward roll in 12 tries');
+  // a lateral roll (+0…12 m) may have moved the guest past the 70 m park point before the forward roll came up
+  // (moving back is rejected) → the clamp then shortens the warp to exactly the distance left to the 50 m mark
+  const preClamp = clampRes ? -clampRes.fromZ / L : 0;
+  const expectedDz = clampRes ? (1 - 50 / L - preClamp) * L : 0;
+  check('forward warp from ≤ 70 m before the line is clamped to land exactly 50 m before it', !!clampRes && clampRes.kind === 'forward' && expectedDz > 0 && Math.abs(clampRes.dz - expectedDz) < 0.2 && Math.abs((1 - clampRes.progress) * L - 50) < 0.3, clampRes ? `${clampRes.kind} dz=${clampRes.dz} (expected ${expectedDz.toFixed(1)}) from ${Math.round((1 - preClamp) * L)} m → ${Math.round((1 - clampRes.progress) * L)} m to go` : 'no forward roll in 12 tries');
   // (c) a backward warp can never go before the start (progress ≥ 0 on every broadcast; the exact clamp is unit-tested in layout.test)
   const snapEnd = await waitFor(host, 'players:states', 5000);
   check('no teleport ever produces negative progress (backward warps stop at the start)', portalSpy.got.every((tp) => tp.progress >= 0) && snapEnd.states[hostId].progress >= 0, `${portalSpy.got.length} teleports, snapshot progress=${snapEnd.states[hostId].progress}`);
