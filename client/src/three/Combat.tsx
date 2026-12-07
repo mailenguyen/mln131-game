@@ -62,6 +62,7 @@ const EGG_BURST_POOL = 4;
 const LAUNCH_POOL = 3; // muzzle flashes
 const RINGS_PER_SONIC = FX_SONIC_RINGS;
 const LABEL_ASPECT = 512 / 192; // impactTexture canvas
+const TAU = Math.PI * 2;
 
 /** deterministic per-particle seeds so an explosion looks the same for every observer */
 function seeds(n: number, salt: number, speedMin: number, speedMax: number, upMin: number, upMax: number) {
@@ -100,6 +101,35 @@ const BLAST_RING_GEO = (() => {
 const BLAST_RING_MATS = Array.from({ length: FX_POOL_RINGS }, () =>
   new THREE.MeshBasicMaterial({ color: '#7DD3FC', transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
 );
+/**
+ * Request #13 — the rocket model is built from STATIC module-level geometries + ONE shared material per part,
+ * created once at load and shared by the whole pool (never on spawn, never inside useFrame). No light of any
+ * kind is attached to a projectile or an explosion: adding / toggling a PointLight mid-race changes the scene's
+ * light count and forces Three.js to recompile every material program (a multi-second WebGL stall), so the
+ * glow is a bright emissive core + an additive MeshBasicMaterial halo instead.
+ */
+const ROCKET_CORE_GEO = new THREE.CapsuleGeometry(FX_ROCKET_WARHEAD_R, 0.9, 4, 12);
+const ROCKET_NOSE_GEO = new THREE.ConeGeometry(FX_ROCKET_WARHEAD_R, 0.6, 12);
+const ROCKET_FIN_GEO = new THREE.BoxGeometry(0.08, 0.4, 0.42);
+const ROCKET_GLOW_GEO = new THREE.SphereGeometry(FX_ROCKET_WARHEAD_R * 1.9, 14, 12);
+const ROCKET_CORE_MAT = new THREE.MeshStandardMaterial({ color: '#E8F6FF', emissive: '#4FC3FF', emissiveIntensity: 1.1, roughness: 0.25 });
+const ROCKET_NOSE_MAT = new THREE.MeshStandardMaterial({ color: '#FFFFFF', emissive: '#9BE8FF', emissiveIntensity: 1.4 });
+const ROCKET_FIN_MAT = new THREE.MeshStandardMaterial({ color: '#2DD4BF', emissive: '#22D3EE', emissiveIntensity: 0.7 });
+const ROCKET_GLOW_MAT = new THREE.MeshBasicMaterial({ color: '#7DD3FC', transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending });
+/** twin-spiral trail: one pre-allocated position/color buffer per pooled rocket (module level, colored once) */
+const TRAIL_N = FX_ROCKET_TRAIL_N;
+const TRAIL_GEOS = Array.from({ length: FX_POOL_ROCKETS }, () => makePointsGeometry(TRAIL_N * 2));
+const TRAIL_MAT = new THREE.PointsMaterial({ size: 0.3, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, sizeAttenuation: true, toneMapped: false, blending: THREE.AdditiveBlending });
+for (const tg of TRAIL_GEOS) {
+  const col = tg.attributes.color as THREE.BufferAttribute;
+  for (let i = 0; i < TRAIL_N * 2; i++) {
+    const c = i < TRAIL_N ? ROCKET_DROP_COLS[0] : ROCKET_DROP_COLS[1]; // spiral 0 = cyan, spiral 1 = white
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+}
+/** Request #13: an FX frame error is logged once and swallowed — it must never abort the other useFrame subscribers */
+let fxErrorLogged = false;
 
 /** emit-once bookkeeping for a store burst array (entries are appended with performance.now() stamps) */
 interface Seen {
@@ -127,7 +157,7 @@ export function Combat() {
    * the model GROUP, so `core.material` was undefined → a TypeError thrown inside useFrame on EVERY frame a
    * rocket was in flight, aborting the remaining frame subscribers (Sim, camera, …) = a visible stutter.
    */
-  const rocketParts = useRef<({ core?: THREE.Mesh; glow?: THREE.Mesh; trail?: THREE.Points } | undefined)[]>([]);
+  const rocketParts = useRef<({ trail?: THREE.Points } | undefined)[]>([]);
   // rocket explosions
   const blastGroups = useRef<(THREE.Group | null)[]>([]);
   const blastRings = useRef<(THREE.Mesh | null)[]>([]);
@@ -163,24 +193,15 @@ export function Combat() {
     [],
   );
 
-  // twin-spiral rocket trail: two helices behind the rocket (one buffer per pooled rocket)
-  const TRAIL_N = FX_ROCKET_TRAIL_N;
-  const trailGeos = useMemo(() => Array.from({ length: ROCKET_POOL }, () => makePointsGeometry(TRAIL_N * 2)), []);
-  const trailMat = useMemo(() => new THREE.PointsMaterial({ size: 0.3, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, sizeAttenuation: true, toneMapped: false, blending: THREE.AdditiveBlending }), []);
-  useMemo(() => {
-    for (const tg of trailGeos) {
-      const col = tg.attributes.color as THREE.BufferAttribute;
-      for (let i = 0; i < TRAIL_N * 2; i++) {
-        const k = i < TRAIL_N ? 0 : 1; // spiral 0 = cyan, spiral 1 = white
-        const c = k === 0 ? ROCKET_DROP_COLS[0] : ROCKET_DROP_COLS[1];
-        col.setXYZ(i, c.r, c.g, c.b);
-      }
-      col.needsUpdate = true;
-    }
-  }, [trailGeos, TRAIL_N]);
+  // twin-spiral rocket trail buffers / material live at module level (Request #13: nothing allocated at spawn)
+  const trailGeos = TRAIL_GEOS;
+  const trailMat = TRAIL_MAT;
 
-  useFrame((state, rawDt) => {
-    const dt = Math.min(rawDt, 0.1);
+  const frameFn = (state: Parameters<Parameters<typeof useFrame>[0]>[0], rawDt: number) => {
+    // Request #13: hard 50 ms clamp — one long frame (tab stall, GC, shader compile) can never fling a rocket,
+    // spin its homing or stretch the trail; every timestamp below is the monotonic performance.now() clock
+    // (never the wall-clock epoch, which can jump with the system time)
+    const dt = Math.min(rawDt, 0.05);
     const now = performance.now();
     const s = useStore.getState();
     const L = s.match?.payload.trackLength ?? 1800;
@@ -202,7 +223,7 @@ export function Combat() {
       if (!g) continue;
       let parts = rocketParts.current[ri - 1];
       if (!parts) {
-        parts = rocketParts.current[ri - 1] = { core: g.getObjectByName('rocket-core') as THREE.Mesh | undefined, glow: g.getObjectByName('rocket-glow') as THREE.Mesh | undefined, trail: g.getObjectByName('rocket-trail') as THREE.Points | undefined };
+        parts = rocketParts.current[ri - 1] = { trail: g.getObjectByName('rocket-trail') as THREE.Points | undefined };
       }
       const trail = parts.trail;
       let heading = headings.current.get(pr.id) ?? (pr.heading ?? 0);
@@ -211,21 +232,23 @@ export function Combat() {
         const tx = target.x;
         const tz = -target.progress * L;
         const desired = Math.atan2(tx - pr.x, -(tz - pr.z));
-        let diff = desired - heading;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
+        // Request #13: bounded wrap into [-π, π] (no while-loop can ever spin here)
+        const diff = ((((desired - heading + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
         heading += Math.max(-ROCKET_TURN_RATE * dt, Math.min(ROCKET_TURN_RATE * dt, diff));
       }
+      // Request #13: the frame loop OWNS rocket positions — pr.x / pr.z are mutated directly, so the server
+      // snapshot handler never has to overwrite a rocket in flight and the trail never jumps back a frame
       headings.current.set(pr.id, heading);
       pr.x += Math.sin(heading) * ROCKET_SPEED * dt;
       pr.z -= Math.cos(heading) * ROCKET_SPEED * dt;
       g.position.set(pr.x, 0.45 + Math.sin(now / 60) * 0.05, pr.z);
       g.rotation.y = heading;
       g.visible = inWindow(pr.z, 40);
-      const glowMat = parts.glow?.material as THREE.MeshBasicMaterial | undefined;
-      if (glowMat) glowMat.opacity = 0.32 + Math.sin(now / 40) * 0.14;
-      const coreMat = parts.core?.material as THREE.MeshStandardMaterial | undefined;
-      if (coreMat) coreMat.emissiveIntensity = 1.1 + Math.sin(now / 30) * 0.3;
+      // Request #13: the pooled rockets share ONE material per part → pulse the shared materials once per frame
+      if (ri === 1) {
+        ROCKET_GLOW_MAT.opacity = 0.32 + Math.sin(now / 40) * 0.14;
+        ROCKET_CORE_MAT.emissiveIntensity = 1.1 + Math.sin(now / 30) * 0.3;
+      }
       // twin-spiral water-jet trail: two counter-phase helices that fade toward the tail
       if (trail && trailGeo && g.visible) {
         const pos = trailGeo.attributes.position as THREE.BufferAttribute;
@@ -457,6 +480,18 @@ export function Combat() {
       if (label) label.visible = false;
     }
     void sim;
+  };
+  /** Request #13: a throw inside a useFrame subscriber aborts every subscriber registered after it (Sim,
+   *  camera, particles…) for that frame — the exact "freeze while a rocket flies" symptom. Keep the loop alive. */
+  useFrame((state, rawDt) => {
+    try {
+      frameFn(state, rawDt);
+    } catch (e) {
+      if (!fxErrorLogged) {
+        fxErrorLogged = true;
+        console.error('[Combat] FX frame error (frame loop kept alive)', e);
+      }
+    }
   });
 
   return (
@@ -609,32 +644,19 @@ export function Combat() {
  * pulsing additive halo. Child order matters: 0 = body, 1 = nose, 2 = fins group, 3 = glow halo, 4 = trail.
  */
 function RocketModel() {
+  // Request #13: every geometry / material below is a module-level constant shared by the whole pool — R3F only
+  // wires them to the 4 pooled groups at scene load (shaders pre-compiled by <Precompile />), nothing is built on spawn
   return (
     <group>
-      {/* names = the stable lookup keys for the frame loop (Request #12), never child indexes */}
-      <mesh name="rocket-core" rotation={[Math.PI / 2, 0, 0]}>
-        <capsuleGeometry args={[FX_ROCKET_WARHEAD_R, 0.9, 4, 12]} />
-        <meshStandardMaterial color="#E8F6FF" emissive="#4FC3FF" emissiveIntensity={1.1} roughness={0.25} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.75]}>
-        <coneGeometry args={[FX_ROCKET_WARHEAD_R, 0.6, 12]} />
-        <meshStandardMaterial color="#FFFFFF" emissive="#9BE8FF" emissiveIntensity={1.4} />
-      </mesh>
+      <mesh geometry={ROCKET_CORE_GEO} material={ROCKET_CORE_MAT} rotation={[Math.PI / 2, 0, 0]} />
+      <mesh geometry={ROCKET_NOSE_GEO} material={ROCKET_NOSE_MAT} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -0.75]} />
       <group>
         {[0, 1, 2, 3].map((k) => {
           const a = (k / 4) * Math.PI * 2;
-          return (
-            <mesh key={k} position={[Math.cos(a) * 0.46, Math.sin(a) * 0.46, 0.5]} rotation={[0, 0, a]}>
-              <boxGeometry args={[0.08, 0.4, 0.42]} />
-              <meshStandardMaterial color="#2DD4BF" emissive="#22D3EE" emissiveIntensity={0.7} />
-            </mesh>
-          );
+          return <mesh key={k} geometry={ROCKET_FIN_GEO} material={ROCKET_FIN_MAT} position={[Math.cos(a) * 0.46, Math.sin(a) * 0.46, 0.5]} rotation={[0, 0, a]} />;
         })}
       </group>
-      <mesh name="rocket-glow">
-        <sphereGeometry args={[FX_ROCKET_WARHEAD_R * 1.9, 14, 12]} />
-        <meshBasicMaterial color="#7DD3FC" transparent opacity={0.35} depthWrite={false} toneMapped={false} blending={THREE.AdditiveBlending} />
-      </mesh>
+      <mesh geometry={ROCKET_GLOW_GEO} material={ROCKET_GLOW_MAT} />
     </group>
   );
 }

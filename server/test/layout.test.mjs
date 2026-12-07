@@ -441,7 +441,7 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
     check('#10 client: Sim detects active gates, asks the server (player:state {portal}), gets 1.2 s hazard immunity, store applies portal:teleport',
       /portalPhaseAt\(site, tMatch\)\.stage !== 'active'/.test(simSrc) && /socket\.emit\('player:state', \{[^}]*portal: site\.id \}\)/.test(simSrc) && /airborne \|\| portalGrace \? NOTHING/.test(simSrc) && /portalGraceUntil/.test(simState) && /onPortalTeleport: \(p\) => \{/.test(store) && /sim\.portalGraceUntil = performance\.now\(\) \+ PORTAL_GRACE_MS/.test(store) && /sim\.flashWarpAt = performance\.now\(\)/.test(store) && /socket\.on\('portal:teleport'/.test(readFileSync(new URL('../../client/src/socket.ts', import.meta.url), 'utf8')));
     check('#10 FX (as slimmed by #12): bigger warhead + twin-spiral trail + muzzle flash, rocket blast + droplets + "BÙM!", 3 staggered sonic rings + spray, egg burst + fragments, HUD flashes',
-      /FX_ROCKET_WARHEAD_R/.test(combat) && /capsuleGeometry args=\{\[FX_ROCKET_WARHEAD_R/.test(combat) && /TRAIL_N \* 2/.test(combat) && /BÙM!/.test(combat) && C.FX_ROCKET_DROPLETS === C.FX_BURST_PARTICLES && C.FX_SONIC_RINGS === 3 && /FX_SONIC_RING_STAGGER_MS/.test(combat) && /FX_EGG_FRAGMENTS/.test(combat) && /rocketBlasts/.test(combat) && /eggBursts/.test(combat) && /sonicBlasts/.test(combat) && /launches/.test(combat) && /ScreenFlashes/.test(hud) && /animate-warp-flash/.test(hud) && /animate-rocket-flash/.test(hud));
+      /FX_ROCKET_WARHEAD_R/.test(combat) && /new THREE\.CapsuleGeometry\(FX_ROCKET_WARHEAD_R, 0\.9, 4, 12\)/.test(combat) && /TRAIL_N \* 2/.test(combat) && /BÙM!/.test(combat) && C.FX_ROCKET_DROPLETS === C.FX_BURST_PARTICLES && C.FX_SONIC_RINGS === 3 && /FX_SONIC_RING_STAGGER_MS/.test(combat) && /FX_EGG_FRAGMENTS/.test(combat) && /rocketBlasts/.test(combat) && /eggBursts/.test(combat) && /sonicBlasts/.test(combat) && /launches/.test(combat) && /ScreenFlashes/.test(hud) && /animate-warp-flash/.test(hud) && /animate-rocket-flash/.test(hud));
     check('#10 FX: camera kick on launch (FOV), shake on impact, sub-bass + noise layers in sfx', /sim\.rocketLaunchAt = performance\.now\(\)/.test(store) && /FX_ROCKET_KICK/.test(store) && /FX_ROCKET_SHAKE_RADIUS/.test(store) && /FX_SONIC_SHAKE/.test(store) && /private sub\(/.test(sfx) && /private noise\(/.test(sfx) && /rocketBlast\(\) \{/.test(sfx) && /eggBurst\(\) \{/.test(sfx) && /warp\(/.test(sfx));
     check('#10 portals render: magic circle + beams + runes telegraph, purple/cyan vortex gate with suction, departure/arrival bursts, mounted in the scene',
       /CIRCLE_GEO = \(\(\) => \{/.test(portalsTsx) && /new THREE\.CylinderGeometry\(0\.07, 0\.16, 1, 6, 1, true\)/.test(portalsTsx) && /FRAME_GEO = new THREE\.TorusGeometry\(/.test(portalsTsx) && /#A855F7/.test(JSON.stringify(C.PORTAL_COLORS)) && /#06B6D4/.test(JSON.stringify(C.PORTAL_COLORS)) && /suction/.test(portalsTsx) && /portalWarps/.test(portalsTsx) && /<Portals sites=\{portals\} \/>/.test(scene));
@@ -514,7 +514,7 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
       C.PARTICLE_CAP === 36 && /const N = PARTICLE_CAP/.test(particles) && /export function emitLow/.test(particles) && /export function emitParticle/.test(particles) && /emitLow\(/.test(effects) && /emitParticle\(/.test(combat) && /emitParticle\(/.test(portalsTsx) && /<ParticleRing \/>/.test(scene)
       && /const GEO = \{/.test(duck) && /const bodyMats = new Map/.test(duck) && /meshLambertMaterial/.test(obstacles) && /meshLambertMaterial/.test(newObstacles) && /MeshLambertMaterial/.test(environment));
     check('#11 zero-allocation frame loops: no new THREE.Vector3 / setState / Object.values / new Set() inside the Sim, Combat and Duck useFrame bodies',
-      !/new THREE\./.test(frameBody(simTsx, 'useFrame((_, rawDt) => {')) && !/setState\(/.test(simTsx) && !/new THREE\./.test(frameBody(combat, 'useFrame((state, rawDt) => {')) && !/setState\(/.test(combat) && !/Object\.values\(s\.projectiles\)/.test(combat) && !/new Set</.test(combat) && !/\.filter\(/.test(frameBody(combat, 'useFrame((state, rawDt) => {')) && !/new THREE\./.test(frameBody(duck, 'useFrame(({ clock }) => {')));
+      !/new THREE\./.test(frameBody(simTsx, 'useFrame((_, rawDt) => {')) && !/setState\(/.test(simTsx) && !/new THREE\./.test(frameBody(combat, 'const frameFn = (state: Parameters<Parameters<typeof useFrame>[0]>[0], rawDt: number) => {')) && !/setState\(/.test(combat) && !/Object\.values\(s\.projectiles\)/.test(combat) && !/new Set</.test(combat) && !/\.filter\(/.test(frameBody(combat, 'const frameFn = (state: Parameters<Parameters<typeof useFrame>[0]>[0], rawDt: number) => {')) && !/new THREE\./.test(frameBody(duck, 'useFrame(({ clock }) => {')));
     check('#11 network snapshots: players:states at 12–15 Hz, x / speed rounded to 2 decimals',
       C.SNAPSHOT_INTERVAL_MS >= 66 && C.SNAPSHOT_INTERVAL_MS <= 83 && /const r2 = \(v: number\) => Math\.round\(v \* 100\) \/ 100/.test(rooms) && /x: r2\(p\.x\)/.test(rooms) && /speed: r2\(p\.speed\)/.test(rooms) && /'players:states'/.test(rooms));
   }
@@ -598,6 +598,43 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
     /gl\.compile\(scene, camera\);/.test(scene) && /function Precompile\(\)/.test(scene) && scene.indexOf('<Precompile />') > scene.indexOf('<CameraRig />') && /shadersCompiledMs: 0/.test(simTs));
   check('#12 camera: explosions give a small nudge, not a shake (rocket 0.5, mine 0.5 / 300 ms, meteor 0.6 / 400 ms)',
     C.FX_ROCKET_SHAKE === 0.5 && /sim\.shakeAmp = 0\.5; \/\/ Request #12/.test(simTsx) && /sim\.shakeUntil = now \+ 300;/.test(simTsx) && /sim\.shakeAmp = 0\.6; \/\/ Request #12/.test(simTsx) && /sim\.shakeUntil = now \+ 400;/.test(simTsx));
+}
+
+// ---- Request #13: zero-freeze rocket firing (no dynamic lights, static rocket assets, dt clamp, audio budget) ----
+{
+  const { readFileSync } = await import('node:fs');
+  const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const combat = read('../../client/src/three/Combat.tsx');
+  const simTsx = read('../../client/src/three/Sim.tsx');
+  const sfx = read('../../client/src/lib/sfx.ts');
+  const socketTs = read('../../client/src/socket.ts');
+  const storeTs = read('../../client/src/store.ts');
+  const riverScene = read('../../client/src/three/RiverScene.tsx');
+  const raceFiles = ['Biomes3D', 'Buoys', 'CameraRig', 'Combat', 'Duck', 'Effects', 'Environment', 'FollowLight', 'Gates', 'Meteors', 'NameTag', 'NewObstacles', 'Obstacles', 'Portals', 'RemoteDuck', 'RiverScene', 'Sim', 'Water', 'particles'].map((n) => read(`../../client/src/three/${n}.tsx`));
+  const fireBody = sfx.slice(sfx.indexOf('  fire() {'), sfx.indexOf('  rocketBlast() {'));
+  check('#13 no dynamic lights in the race scene: no <pointLight>/<spotLight>/PointLight/SpotLight in any three/*.tsx (a light-count change recompiles every shader = multi-second stall)',
+    raceFiles.every((src) => !/<pointLight|<spotLight|new THREE\.PointLight|new THREE\.SpotLight|new PointLight\(/.test(src)));
+  check('#13 rocket assets are static module-level constants shared by the whole pool (capsule / cone / box / sphere + 4 materials + trail buffers), nothing is built on spawn or inside useFrame',
+    /const ROCKET_CORE_GEO = new THREE\.CapsuleGeometry\(FX_ROCKET_WARHEAD_R, 0\.9, 4, 12\);/.test(combat) && /const ROCKET_NOSE_GEO = new THREE\.ConeGeometry\(FX_ROCKET_WARHEAD_R, 0\.6, 12\);/.test(combat) && /const ROCKET_FIN_GEO = new THREE\.BoxGeometry\(0\.08, 0\.4, 0\.42\);/.test(combat)
+    && /const ROCKET_GLOW_GEO = new THREE\.SphereGeometry\(FX_ROCKET_WARHEAD_R \* 1\.9, 14, 12\);/.test(combat) && /const TRAIL_GEOS = Array\.from\(\{ length: FX_POOL_ROCKETS \}, \(\) => makePointsGeometry\(TRAIL_N \* 2\)\);/.test(combat) && /const TRAIL_MAT = new THREE\.PointsMaterial/.test(combat)
+    && !/<capsuleGeometry|<coneGeometry args=\{\[FX_ROCKET|new THREE\.CanvasTexture|new THREE\.TubeGeometry/.test(combat) && (combat.match(/new THREE\.BufferGeometry\(\)/g) ?? []).length === 1 && combat.indexOf('function makePointsGeometry') < combat.indexOf('const TRAIL_GEOS'));
+  check('#13 Combat frame loop: dt = min(rawDt, 0.05), bounded heading wrap (no while), performance.now() only (no Date.now()), body wrapped in try/catch so a throw never aborts the Sim / camera subscribers',
+    /const dt = Math\.min\(rawDt, 0\.05\);/.test(combat) && !/while \(/.test(combat) && !/Date\.now\(/.test(combat) && /const diff = \(\(\(\(desired - heading \+ Math\.PI\) % TAU\) \+ TAU\) % TAU\) - Math\.PI;/.test(combat)
+    && /useFrame\(\(state, rawDt\) => \{\s*try \{\s*frameFn\(state, rawDt\);\s*\} catch \(e\) \{\s*if \(!fxErrorLogged\)/.test(combat) && /const frameFn = \(state: Parameters<Parameters<typeof useFrame>\[0\]>\[0\], rawDt: number\) => \{/.test(combat) && !/setState\(/.test(combat));
+  check('#13 every dt-integrating useFrame in the race scene clamps at 50 ms (no Math.min(rawDt, 0.1) left) and nothing in the race scene / sfx / store reads the wall clock (Date.now) — one monotonic clock (performance.now / clock.elapsedTime)',
+    raceFiles.every((src) => !/Math\.min\(rawDt, 0\.1\)/.test(src)) && raceFiles.every((src) => !/Date\.now\(/.test(src)) && !/Date\.now\(/.test(sfx) && !/Date\.now\(/.test(storeTs));
+  check('#13 shader first-use resolved at load (the real multi-second stall): <Precompile /> renders the whole graph once with every object visible + un-culled after gl.compile (gl.render + gl.clear, flags restored in finally) — three.js links programs lazily on first use, so the first blast ring / BÙM! sprite / stun stars otherwise paid the link on the main thread mid-race',
+    /gl\.compile\(scene, camera\);/.test(riverScene) && /gl\.compile\(scene, camera\);\s*scene\.traverse\(\(o\) => \{\s*if \(!o\.visible\) \{\s*flippedVisible\.push\(o\);\s*o\.visible = true;\s*\}/.test(riverScene)
+    && /r\.frustumCulled = false;/.test(riverScene) && /gl\.render\(scene, camera\);\s*gl\.clear\(true, true, true\);\s*\} finally \{\s*for \(const o of flippedCull\) o\.frustumCulled = true;\s*for \(const o of flippedVisible\) o\.visible = false;/.test(riverScene)
+    && riverScene.indexOf('<Precompile />') > riverScene.indexOf('<CameraRig />'));
+  check('#13 Sim: dt = min(rawDt, 0.05), fire is edge-triggered once per press and never awaited inside the frame loop',
+    /const dt = Math\.min\(rawDt, 0\.05\);/.test(simTsx) && /if \(input\.fire\) \{\s*input\.fire = false;\s*if \(s\.weapon && !sim\.finished\) void fireWeapon\(\);/.test(simTsx) && /!e\.repeat\) input\.fire = true;/.test(read('../../client/src/hooks/useKeyboard.ts')));
+  check('#13 launch path: fireWeapon clears the weapon, plays fire(), notes the launch (muzzle flash + kick) synchronously, then awaits the server ack; combat:spawn only sets store state (no Three work)',
+    /s\.clearWeapon\(\);\s*sfx\.fire\(\);\s*if \(kind === 'rocket'\) s\.noteRocketLaunch\(\);[\s\S]*const res = await api\.fire\(kind\);/.test(socketTs) && /set\(\(s\) => \(\{ launches: \[\.\.\.s\.launches\.slice\(-5\),/.test(storeTs));
+  check('#13 sfx: ONE pre-generated 1 s noise buffer (the only createBuffer call, made when the AudioContext is), fire() = 1 noise slice + ≤ 2 oscillators, rocketBlast() ≤ 1 oscillator, every node disconnects onended',
+    /private noiseBuf: AudioBuffer \| null = null;/.test(sfx) && (sfx.match(/createBuffer\(/g) ?? []).length === 1 && /function makeNoiseBuffer\(ctx: AudioContext\): AudioBuffer/.test(sfx) && /this\.noiseBuf = makeNoiseBuffer\(this\.ctx\);/.test(sfx)
+    && (fireBody.match(/this\.tone\(/g) ?? []).length <= 2 && (fireBody.match(/this\.noise\(/g) ?? []).length === 1 && /src\.start\(t0, offset, dur\);/.test(sfx) && (sfx.match(/onended = \(\) =>/g) ?? []).length === 2
+    && (sfx.slice(sfx.indexOf('  rocketBlast() {'), sfx.indexOf('  bump(')).match(/this\.tone\(|this\.sub\(/g) ?? []).length <= 1);
 }
 
 const failed = results.filter((r) => !r.ok).length;

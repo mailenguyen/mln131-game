@@ -55,7 +55,7 @@ export function Atmosphere() {
   const pal = useMemo(() => ({ a: new THREE.Color(), fog: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), tint: new THREE.Color(), sunPos: new THREE.Vector3() }), []);
   const sunTarget = useMemo(() => new THREE.Vector3(), []);
   useFrame((_, rawDt) => {
-    const dt = Math.min(rawDt, 0.1);
+    const dt = Math.min(rawDt, 0.05); // Request #13: 50 ms clamp in every useFrame
     const w = biomeWeights(sim.progress);
     const gust = sim.env.windStrength;
     blend(pal.fog, w, (b) => b.fog.color);
@@ -197,7 +197,7 @@ export function Weather() {
       return;
     }
     pts.visible = true;
-    const dt = Math.min(rawDt, 0.1);
+    const dt = Math.min(rawDt, 0.05); // Request #13: 50 ms clamp in every useFrame
     const t = performance.now() / 1000;
     const wind = sim.env;
     const look = WEATHER_LOOK[kind];

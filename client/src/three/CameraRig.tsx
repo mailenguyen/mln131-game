@@ -33,7 +33,7 @@ export function CameraRig() {
   }, [camera, look, v, back0, height0]);
 
   useFrame(({ clock }, rawDt) => {
-    const dt = Math.min(rawDt, 0.1);
+    const dt = Math.min(rawDt, 0.05); // Request #13: 50 ms clamp in every useFrame
     const k = 1 - Math.exp(-dt * 5);
     const t = clock.elapsedTime;
     const st = useStore.getState();

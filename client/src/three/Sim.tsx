@@ -86,7 +86,7 @@ export function Sim() {
     if (!sim.active) return;
     const s = useStore.getState();
     if (s.screen !== 'game' || !s.match) return;
-    const dt = Math.min(rawDt, 0.1);
+    const dt = Math.min(rawDt, 0.05); // Request #13: hard 50 ms clamp — a stalled tab can never teleport the duck
     const now = performance.now();
 
     // ---- opponent nametag selection (Request #11): closest ≤ 6 within 45 m ahead ----

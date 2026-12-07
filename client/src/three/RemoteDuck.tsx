@@ -47,7 +47,7 @@ export function RemoteDuck({ player, trackLength }: { player: MatchPlayer; track
   useFrame((state, rawDt) => {
     const g = group.current;
     if (!g) return;
-    const dt = Math.min(rawDt, 0.1);
+    const dt = Math.min(rawDt, 0.05); // Request #13: 50 ms clamp in every useFrame
     const s = useStore.getState();
     const st = s.states[player.id];
     if (st) {

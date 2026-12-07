@@ -39,12 +39,26 @@ Every 3D asset is procedural low-poly geometry — no `.glb`/texture downloads, 
   with 0 correct answers ranks above a later finisher with 10.
 - **Không giật giữa đường (Update #12).** Every rocket / shockwave ring / meteor kit / weather streak is a **fixed
   pool pre-mounted with the scene** (4 rockets, 4 shockwave rings, 4 meteor kits, 25 weather streaks) and hidden
-  with `visible = false`; all shader programs are compiled once at load (`gl.compile`, ≈ 0.2 s during the loading
-  screen), so the first explosion or the first sandstorm no longer compiles shaders mid-race. An explosion is
+  with `visible = false`; all shader programs are compiled **and resolved** once at load (`gl.compile` + the
+  Update #13 warm-up render), so the first explosion or the first sandstorm no longer links shaders mid-race. An explosion is
   **one expanding ring + 8 light particles**, the whole scene never holds more than **36 particles**, weather is
   **one 25-point cloud**, at most **4 meteors** are live at any instant, screen flashes are **opacity-only CSS**
   (no `filter` / `hue-rotate` / blur, no React ticker), the sandstorm veil is static, explosions give a small
   camera nudge instead of a shake, and every sound effect has an **80 ms cooldown** on one shared `AudioContext`.
+- **Bắn Tên Lửa Nước không đứng máy (Update #13).** The multi-second freeze on `Space` / 🔥 was a **lazy shader
+  link**: three.js resolves a material program only on its *first use* (`getProgramInfoLog` / uniform lookup = one
+  synchronous GPU round trip), and the first rocket **impact** brought the blast ring, the "BÙM!" sprite and the
+  victim's stun stars on screen for the very first time — so three programs were linked on the main thread
+  mid-race (0.7–3.5 s per program in headless SwiftShader, tens to hundreds of ms per program on a real GPU).
+  `<Precompile />` now **renders the whole scene graph once with every object visible and un-culled** right after
+  `gl.compile` (frame cleared, flags restored), so every program is linked and every pooled texture uploaded
+  during the countdown. The launch path is allocation-free on top: the 4 pooled rockets share **module-level
+  geometries / materials / trail buffers**, **no light is ever attached to a projectile or explosion**, every
+  `useFrame` clamps `dt = min(rawDt, 0.05)` on `performance.now()`, the homing wrap is bounded (no `while`), the
+  FX frame loop can no longer abort the Sim / camera subscribers, and `fire()` is **1 noise slice + 2 oscillators**
+  from a **1 s noise buffer generated once**. Verified by `rocket-raf.probe.mjs` (Tests): main-thread gap ≤ 29 ms
+  and `gl.render` ≤ 18 ms across fire → impact → stun with two rockets in the air, 0 long tasks — the same probe
+  records a 715 ms stall on the #12 build.
 - **Đã về đích · Hạng #N.** The instant you cross the line your placement and finish time are locked and the
   server broadcasts `player:finished` (`{place, finishMs, remaining}`). From then on you are a spectator of your
   own coasting duck: the speed glides to zero over ~4 s past the line, **no more quiz questions, mystery cards or
@@ -309,8 +323,8 @@ server/                 Node + Socket.io (authoritative)
   src/rooms.ts          Room / match state machine, quiz scheduler, card offers, bots, obstacle sim, duck bumps + projectiles, portal teleports, rankings
   src/handlers.ts       Socket event handlers & permissions (host-only actions)
   test/e2e.mjs          End-to-end protocol test (78 checks incl. #12 race-order ranking + --timeout-mode + --combat-mode 55; TEST_HOOKS=1 enables test:finishBot / test:armWeapon / test:resetFighter / test:portal / test:portalCooldown / test:portalSites)
-  test/layout.test.mjs  River generator + constants + portals + render-budget + quiz-pacing + #12 ranking/FX-budget unit test (127 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
-  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / #12 36-particle cap, quiz pacing #11b, mine look, #10 FX screenshots)
+  test/layout.test.mjs  River generator + constants + portals + render-budget + quiz-pacing + #12 ranking/FX-budget + #13 zero-freeze rocket-fire unit test (135 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
+  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / #12 36-particle cap, quiz pacing #11b, rocket frame-time #13, mine look, #10 FX screenshots)
 scripts/dev.mjs         Runs server + client together for development
 ```
 
@@ -442,6 +456,11 @@ Design notes:
   `METEOR_MAX_ACTIVE 4`, `SFX_COOLDOWN_MS 80`, `SNAPSHOT_INTERVAL_MS 66`, `NAMETAG { maxVisible 6, range 45, fadeStart 12, minOpacity 0.35,
   minScale 0.75, centerHalfWidth 2.6, centerFadeOpacity 0.18, leaders 3 }`, `SELF_MARKER` (halo `#FACC15` ring
   1.05–1.32 at y 0.03 + chevron, crown scale 0.72, warm rim) — all in `shared/constants.ts`.
+  **Zero-freeze rocket fire (Update #13)**: every dt-integrating `useFrame` uses `dt = Math.min(rawDt, 0.05)` on
+  the monotonic `performance.now()` clock; no dynamic lights in the race scene; the rocket model is built from
+  module-level constants (`ROCKET_*_GEO/MAT`, `TRAIL_GEOS/MAT` in `Combat.tsx`) shared by the pool; `sfx`
+  pre-generates one 1 s noise buffer (`makeNoiseBuffer`) and `fire()` uses 1 noise slice + ≤ 2 oscillators;
+  `<Precompile />` = `gl.compile` + one warm-up render of the whole graph (cost on `sim.shadersCompiledMs`).
 
 ---
 
@@ -449,7 +468,7 @@ Design notes:
 
 ```bash
 cd server
-node --import tsx test/layout.test.mjs                              # river generator: determinism, multi-gap waves, scaling 2→30 players, bounds, hit tests, #12 ranking comparator + meteor ≤ 4 guarantee + FX caps, moving/crossing logs, mines, paddles, ice strips, ramps, biome zone rules, wind/meteor determinism, card pools & combat constants, mine look, #9 weapon persistence / rear-lock / 360° sonic / mud overlay wiring, #10 1800 m scaling (waves ×1.5, 4 biomes, meteors) + portals (deterministic sites, 2 s warning → 8 s active cycle, catch radius, 50/30/20 odds, outcome ranges, finish/start clamps, toasts) + FX wiring + #11 render budget (no <Html> labels, sprite pools, dpr ≤ 1.5, no shadow maps, window culling, shared geometry, particle cap, snapshot cadence / rounding) + #11b quiz pacing (close on the last card pick, `nextQuizAt` in `quiz:result`, badge only after the cards) (113 checks)
+node --import tsx test/layout.test.mjs                              # river generator: determinism, multi-gap waves, scaling 2→30 players, bounds, hit tests, #12 ranking comparator + meteor ≤ 4 guarantee + FX caps, moving/crossing logs, mines, paddles, ice strips, ramps, biome zone rules, wind/meteor determinism, card pools & combat constants, mine look, #9 weapon persistence / rear-lock / 360, #13 no dynamic lights / static rocket assets / 0.05 s dt clamp / sfx budget / warm-up render° sonic / mud overlay wiring, #10 1800 m scaling (waves ×1.5, 4 biomes, meteors) + portals (deterministic sites, 2 s warning → 8 s active cycle, catch radius, 50/30/20 odds, outcome ranges, finish/start clamps, toasts) + FX wiring + #11 render budget (no <Html> labels, sprite pools, dpr ≤ 1.5, no shadow maps, window culling, shared geometry, particle cap, snapshot cadence / rounding) + #11b quiz pacing (close on the last card pick, `nextQuizAt` in `quiz:result`, badge only after the cards) (113 checks)
 
 PORT=3002 MATCH_DURATION_MS=90000 QUIZ_INTERVAL_MS=1500 TEST_HOOKS=1 node --import tsx src/index.ts &
 TEST_URL=http://localhost:3002 node test/e2e.mjs                 # lobby, quiz → cards, shield block, auto-pick, wobble, obstacles seed, 1st place ≠ end, finished players frozen out of quizzes, all-finished → podium, restart, rejoin, host migration (68 checks)
@@ -459,6 +478,8 @@ TEST_URL=http://localhost:3002 node test/e2e.mjs --timeout-mode  # 5-minute-limi
 TEST_URL=http://localhost:3002 node test/e2e.mjs --combat-mode   # Requests #8–#9: duck bumps + 0.8 s immunity + heavy ram, rocket (cone targeting, 1.2 s stun + −20 % slow, single-shot, miss expiry, shield absorb, **rear-lock when you lead**, straight shot when alone), sonic (shove + −30 % slow for 2.5 s, out-of-range, **360° hits a duck behind**, **shooter recoil effect**), thorny egg (drop, owner-safe, trip → 1.5 s stun), 5-card pools + 20 % egg, Rò Rỉ / **Mù Đường 4 s**, **armed weapon persists ≥ 20 s across quiz rounds until fired**, #10 **portals** (17 sites on the 1 800 m track, 24 forced jumps inside every bound, `portal:teleport` broadcast shape, all three outcomes occur, forward warp 70 m before the line lands exactly 50 m before it, no negative progress, 3.5 s cooldown blocks a second jump then re-arms, a client-requested jump through a gate it is not inside is rejected, plain backward progress still discarded) (55 checks) — run it against a DEFAULT 5-minute server, not the shortened one
 PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # in-browser combat probe (Playwright; see header) (2 pages = host + guest): bump + BUMP! sprite label in view (no DOM) + 0.8 s immunity, Space → rocket armed/homed/hit (stun + slow toasts, single-shot), 360° sonic shove + slow + recoil timer, egg drop → trip, Mù Đường (10 splats, opacity ≥ 0.93, ≥ 55 % sightline coverage, hand-wipe), Rò Rỉ −20 %, rear-lock rocket stuns a pursuer 12 m behind, remote weapon badge, #10 rocket FX (muzzle flash + camera kick on launch, blast + cyan flash + shake + BÙM! on impact), sonic FX (≥ 2 rings visible, recoil shake, victim white flash), egg burst, portal (telegraph ring + vortex torus render, forced warp moves the local duck, grace + cooldown + warp flash + toast + departure/arrival bursts), #11 self-markers (no `· Bạn` DOM pill, halo + chevron + crown + rim under the sightline), opponent tags (shown 10 m ahead · hidden 60 m ahead · hidden behind · faded over the centre lane), strict 36-particle cap (#12), rocket impact = ring + nudge (19 steps)
 PW_DIR=/tmp/pw node test/probes/fx-shots.probe.mjs                 # #10 FX screenshots (82–89): freezes each burst mid-animation so the 1–2 fps headless renderer lands inside it
+PW_DIR=/tmp/pw node test/probes/rocket-raf.probe.mjs                # #13 frame-time probe (Playwright, TEST_HOOKS server, 480×300 → ≥ 2 fps headless): Space → spawn → impact → stun, 3 rockets incl. two in the air at once; rAF deltas + main-thread heartbeat gaps + gl.render cost + long tasks per window vs the page's own pre-fire baseline (715 ms stall on the #12 build, ≤ 29 ms on #13); PW_VIEWPORT / PW_WARMUP_MS override the defaults
+# CLIENT_DIST=/path/to/candidate/build lets a :3002 test server serve another build than client/dist (keep :3001 on the verified one)
 PW_DIR=/tmp/pw node test/probes/quiz-pacing.probe.mjs               # #11b quiz pacing (default 7 s server): no badge while the cards are up, quiz:ended ≤ 1 s after the pick, badge 3–7 s right after the cards, next question ≈ 7 s after the pick (2 rounds, screenshot 93)
 node test/probes/mine-look.probe.mjs                              # mine look: body emissive blinks 0.15 ↔ 1.0 on a 1.1 s cadence, lit/dark screenshots
 # #12 in e2e.mjs (main mode): a third match where the host answers WRONG and crosses first while guest2 answers RIGHT and
@@ -470,6 +491,30 @@ PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # also writes 
 
 ## 📝 Changelog
 
+- **Update #13** — **No multi-second freeze when firing the Water Rocket (`Space` / 🔥).**
+  *Root cause (measured):* the launch path is cheap (store `set` + `sfx.fire()` + ack; no geometry / texture /
+  light work), but the first rocket **impact** showed three materials for the very first time — the blast ring
+  (`MeshBasicMaterial`, double-sided), the "BÙM!" sprite and the victim's stun stars — and three.js links a
+  program **lazily on first use** (`WebGLProgram.onFirstUse` → `getProgramInfoLog` / `getShaderInfoLog` /
+  uniform lookup = a synchronous GPU-process round trip; three's own comment: "It may cause a stall when it's
+  first used"). `gl.compile()` alone does not prevent it. A GL-call hook in headless Chromium measured the stall
+  inside `gl.render`: 0.7–3.5 s per new program on SwiftShader; a real GPU driver pays the same link, faster
+  (tens to hundreds of ms × 3 programs) — the freeze you saw when the rocket hit. *Fix:* `<Precompile />` now
+  follows `gl.compile` with **one warm-up render of the whole scene graph, every object visible and un-culled**
+  (flags restored in `finally`, frame cleared so it never shows) — the first use of every program and every
+  pooled texture upload happens during the countdown (cost on `sim.shadersCompiledMs`). The GL hook then records
+  no call above 5 ms after the fire. *Hardening on the launch path:* (1) the 4 pooled rockets share module-level
+  geometries / materials / trail buffers (`ROCKET_*_GEO/MAT`, `TRAIL_GEOS/MAT`) — nothing is created on spawn or
+  in `useFrame`; (2) no `<pointLight>` / `<spotLight>` anywhere in `three/*.tsx` (a light-count change
+  recompiles every material); (3) `dt = Math.min(rawDt, 0.05)` in every dt-integrating `useFrame` (Combat, Sim,
+  CameraRig, RemoteDuck, Biomes3D, Effects, Podium), `performance.now()` only (no `Date.now()`), bounded homing
+  wrap instead of `while`, FX frame loop wrapped in `try/catch` so an FX throw can never abort the Sim / camera
+  subscribers; (4) `sfx`: one 1 s white-noise buffer generated once in `ensure()`, `noise()` plays a random
+  slice of it, `fire()` = 1 noise slice + 2 oscillators, every node disconnected `onended`; the 80 ms cooldown
+  stays. *Known trade-off:* below 20 fps the clamped `dt` lets the visual rocket trail the server-side impact
+  point by a few metres (the blast still appears at the server position). *Tests:* layout 135 (+8), e2e main 78,
+  combat 55, timeout 4, combat probe 19, pacing probe 11, **rocket-raf probe 6/6** (new: 3 rockets, two in the
+  air at once; fails on the #12 build with a 715 ms main-thread stall at the first impact).
 - **Update #12** — **Ranking 100 % by race order + no mid-race freezes.**
   *Ranking:* `buildRankings` used to push every entry with `place: 0` and sort finished ducks by participant
   insertion order (then `correct` as a tie-break), so the podium could list a later finisher above an earlier one.

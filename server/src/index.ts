@@ -29,7 +29,7 @@ try {
 // ---- HTTP (serves the built client in production) ---------------------------
 const app = express();
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
-const dist = path.resolve(__dirname, '../../client/dist');
+const dist = process.env.CLIENT_DIST ? path.resolve(process.env.CLIENT_DIST) : path.resolve(__dirname, '../../client/dist'); // CLIENT_DIST lets a test server serve a candidate build
 if (fs.existsSync(path.join(dist, 'index.html'))) {
   app.use(express.static(dist));
   app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));

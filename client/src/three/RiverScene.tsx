@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo } from 'react';
+import type { Object3D } from 'three';
 import { useThree } from '@react-three/fiber';
 import { useStore } from '../store';
 import { sim } from '../sim';
@@ -75,11 +76,16 @@ export function RiverScene() {
 }
 
 /**
- * Request #12 — shader pre-warm. `gl.compile(scene, camera)` walks the WHOLE scene graph (visible or not)
- * and compiles every material program up front, so the first rocket blast / mine explosion / meteor /
- * weather switch never pays a multi-frame shader compile mid-race. Runs once after the full scene graph
- * is committed (useLayoutEffect, last child) and before the first rendered frame; the cost is logged on
- * `sim.shadersCompiledMs` for the probes.
+ * Request #12/#13 — shader pre-warm. Two steps, once, after the full scene graph is committed (useLayoutEffect,
+ * last child) and before the first rendered frame:
+ *  1. `gl.compile(scene, camera)` walks the WHOLE scene graph (visible or not) and issues compile + link for
+ *     every material program.
+ *  2. Request #13: a warm-up RENDER of the whole graph with every object visible and un-culled. three.js only
+ *     resolves a program lazily on first use (getProgramInfoLog / getShaderInfoLog / uniform lookup = a
+ *     synchronous GPU-process round trip — three's own comment: "It may cause a stall when it's first used"),
+ *     so step 1 alone still left the first rocket blast / stun stars / muzzle flash / meteor / portal paying a
+ *     full shader link on the main thread MID-RACE. Forcing that first use here moves the whole cost into the
+ *     countdown; the warm-up frame is cleared so it never reaches the screen. Cost → `sim.shadersCompiledMs`.
  */
 function Precompile() {
   const gl = useThree((s) => s.gl);
@@ -87,9 +93,26 @@ function Precompile() {
   const camera = useThree((s) => s.camera);
   useLayoutEffect(() => {
     const t0 = performance.now();
+    const flippedVisible: Object3D[] = [];
+    const flippedCull: Object3D[] = [];
     try {
       gl.compile(scene, camera);
+      scene.traverse((o) => {
+        if (!o.visible) {
+          flippedVisible.push(o);
+          o.visible = true;
+        }
+        const r = o as Object3D & { isMesh?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+        if ((r.isMesh || r.isPoints || r.isLine || r.isSprite) && r.frustumCulled) {
+          flippedCull.push(o);
+          r.frustumCulled = false;
+        }
+      });
+      gl.render(scene, camera);
+      gl.clear(true, true, true);
     } finally {
+      for (const o of flippedCull) o.frustumCulled = true;
+      for (const o of flippedVisible) o.visible = false;
       sim.shadersCompiledMs = Math.round(performance.now() - t0);
     }
   }, [gl, scene, camera]);

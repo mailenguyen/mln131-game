@@ -1,11 +1,26 @@
 import { useStore } from '../store';
 import { SFX_COOLDOWN_MS } from '@shared/constants';
 
+/**
+ * Request #13: the single shared 1 s white-noise buffer — generated ONCE when the AudioContext is created
+ * (from the start-button gesture, see Sfx.ensure). Every noise burst plays a random slice of it through an
+ * AudioBufferSourceNode, so fire() / rocketBlast() / boom() never run a sample loop on the main thread.
+ */
+function makeNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  const n = Math.max(1, Math.floor(ctx.sampleRate));
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
 /** Tiny WebAudio synth — no external audio assets needed. */
 class Sfx {
   private ctx: AudioContext | null = null;
   /** Request #12: per-sound last-played stamp (performance.now()) — the 80 ms cooldown key */
   private last = new Map<string, number>();
+  /** Request #13: the pre-generated noise buffer (see makeNoiseBuffer) */
+  private noiseBuf: AudioBuffer | null = null;
 
   /**
    * Request #12 — per-sound cooldown (SFX_COOLDOWN_MS = 80 ms): the same sound triggered twice within
@@ -28,6 +43,7 @@ class Sfx {
       if (!Ctor) return null;
       try {
         this.ctx = new Ctor();
+        this.noiseBuf = makeNoiseBuffer(this.ctx); // Request #13: the only sample loop in the file, run once
       } catch {
         return null;
       }
@@ -57,23 +73,29 @@ class Sfx {
     osc.connect(g).connect(ctx.destination);
     osc.start(t0);
     osc.stop(t0 + dur + 0.03);
+    // Request #13: every node disconnects itself as soon as it has finished (the audio graph never grows)
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
   }
 
   /**
    * Filtered white-noise burst (no audio assets): `hp` / `lp` shape it — low-pass = watery splash /
    * rumble, band-pass = whoosh / crackle. Attack and decay are exponential so it never clicks.
+   * Request #13: plays a random slice of the shared pre-generated noise buffer (looped source, stopped
+   * after `dur`) — nothing is synthesised here.
    */
   private noise(dur: number, gain = 0.2, hp = 200, lp = 6000, delay = 0, lpSlideTo?: number) {
     if (useStore.getState().muted) return;
     const ctx = this.ensure();
     if (!ctx) return;
+    const buf = this.noiseBuf ?? (this.noiseBuf = makeNoiseBuffer(ctx));
     const t0 = ctx.currentTime + delay;
-    const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    src.loop = true;
+    const offset = Math.random() * Math.max(0, buf.duration - dur); // a different slice every time
     const hpf = ctx.createBiquadFilter();
     hpf.type = 'highpass';
     hpf.frequency.value = hp;
@@ -86,8 +108,15 @@ class Sfx {
     g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(hpf).connect(lpf).connect(g).connect(ctx.destination);
-    src.start(t0);
+    src.start(t0, offset, dur);
     src.stop(t0 + dur + 0.03);
+    src.onended = () => {
+      // Request #13: disconnect the whole chain once the burst is over
+      src.disconnect();
+      hpf.disconnect();
+      lpf.disconnect();
+      g.disconnect();
+    };
   }
 
   /** Deep sub-bass boom: sine that dives from `freq` to `freq/3` with a long body */
@@ -95,6 +124,7 @@ class Sfx {
     this.tone(freq, dur, 'sine', gain, delay, Math.max(18, freq / 3));
   }
 
+  // ---- UI / quiz ----
   correct() {
     if (!this.gate('correct')) return;
     this.tone(660, 0.12, 'triangle', 0.22);
@@ -136,28 +166,25 @@ class Sfx {
     if (!this.gate('tick')) return;
     this.tone(1300, 0.035, 'square', 0.05);
   }
+  // ---- hazards ----
   hit() {
     if (!this.gate('hit')) return;
-    // log collision: dull thud
     this.tone(150, 0.18, 'square', 0.12, 0, 60);
     this.tone(90, 0.28, 'sine', 0.2, 0.02, 40);
   }
   rock() {
     if (!this.gate('rock')) return;
-    // rock impact: sharp stone crack + low thud
     this.tone(2200, 0.03, 'square', 0.08, 0, 900);
     this.tone(180, 0.12, 'square', 0.14, 0.01, 70);
     this.tone(70, 0.3, 'sine', 0.22, 0.03, 35);
   }
   whirl() {
     if (!this.gate('whirl')) return;
-    // whirlpool core: swirling downward sweep
     this.tone(900, 0.5, 'sine', 0.12, 0, 180);
     this.tone(600, 0.42, 'triangle', 0.06, 0.04, 120);
   }
   pad() {
     if (!this.gate('pad')) return;
-    // boost chevron: rising whoosh
     this.tone(480, 0.28, 'sine', 0.16, 0, 1150);
     this.tone(720, 0.2, 'triangle', 0.08, 0.05, 1400);
   }
@@ -168,7 +195,6 @@ class Sfx {
   }
   wind() {
     if (!this.gate('wind')) return;
-    // Bão Cát / Gió Tuyết gust: airy whoosh sweeping down then up
     this.tone(900, 0.9, 'sawtooth', 0.035, 0, 300);
     this.tone(420, 1.1, 'triangle', 0.05, 0.1, 700);
   }
@@ -191,21 +217,21 @@ class Sfx {
     this.tone(1500, 0.18, 'triangle', 0.1, 0, 2100);
     this.tone(2200, 0.22, 'sine', 0.07, 0.08, 2600);
   }
-  // ---- combat (Request #8, layers boosted in #10) ----
+  // ---- combat (Request #8, layers boosted in #10, audio budget in #13) ----
   fire() {
     if (!this.gate('fire')) return;
-    // Tên Lửa Nước launch: crisp high-pressure water-jet whoosh + a short thump as it leaves the beak
+    // Tên Lửa Nước launch (Request #13 budget: ONE slice of the shared noise buffer + TWO oscillators):
+    // crisp high-pressure water-jet whoosh + a short thump as it leaves the beak
     this.noise(0.42, 0.16, 500, 7000, 0, 900);
     this.tone(200, 0.38, 'sawtooth', 0.1, 0, 1500);
-    this.tone(900, 0.25, 'sine', 0.06, 0.04, 1900);
     this.tone(90, 0.12, 'sine', 0.18, 0, 50);
   }
   rocketBlast() {
     if (!this.gate('rocketBlast')) return;
-    // Tên Lửa Nước impact: sub-bass boom + cracking water burst + splash tail
+    // Tên Lửa Nước impact (Request #13 budget: ONE oscillator + three noise slices): sub-bass boom + cracking
+    // water burst + splash tail
     this.sub(120, 0.75, 0.34, 0.01);
-    this.tone(1600, 0.05, 'square', 0.1, 0, 180);
-    this.tone(140, 0.4, 'sawtooth', 0.14, 0.01, 38);
+    this.noise(0.05, 0.1, 1500, 9000, 0, 400); // the crack (was a 1.6 kHz square blip)
     this.noise(0.55, 0.2, 180, 5200, 0, 500);
     this.noise(0.35, 0.08, 2500, 9000, 0.05, 3000);
   }
