@@ -48,6 +48,7 @@ import { meteorHits, meteorPhaseAt, meteorSites, windAt, type MeteorSite } from 
 import { portalPhaseAt, portalSites, type PortalSite } from '@shared/portals';
 import { useStore } from '../store';
 import { selectTags, sim, clamp } from '../sim';
+import { pickSpectateTarget } from '../lib/standings';
 import { input } from '../input';
 import { socket } from '../socket';
 import { fireWeapon } from '../socket';
@@ -56,6 +57,64 @@ import { Duck, type DuckAnim } from './Duck';
 import { BurstFx, RockImpactFx, SelfHalo, SplashTrail } from './Effects';
 
 const NOTHING: Nearby = { logs: [], zones: [], rocks: [], whirls: [], pads: [], mines: [], paddles: [], ices: [], ramps: [] };
+
+/**
+ * Request #14 — admin spectator frame: there is no local duck to integrate. `sim` (x / z / progress / speed)
+ * is driven from the WATCHED racer's snapshots with the same dead-reckoning + easing RemoteDuck uses, so the
+ * chase camera, the active-window culling (`inWindow`, 25 m behind → 130 m ahead), biomes, weather, portals and
+ * obstacles all centre on that duck exactly as they do for a player. Nothing here allocates or touches React state
+ * except a target switch (which also snaps the anchor → the camera hard-cuts instead of swooping across the river).
+ */
+function spectatorFrame(s: ReturnType<typeof useStore.getState>, dt: number, now: number) {
+  const match = s.match;
+  if (!match) return;
+  const L = match.payload.trackLength;
+  const players = match.payload.players;
+  let id = s.spectatingId;
+  let st = id ? s.states[id] : undefined;
+  if (!id || !st || st.offline || s.gone.includes(id)) {
+    const next = pickSpectateTarget(players, s.states, s.gone, s.finishedIds, s.finishMsById, id ?? null);
+    if (next !== id) {
+      sim.spectateSnap = true;
+      // the (rare) target change is a store update → off the frame loop, never a setState inside useFrame
+      if (next) setTimeout(() => useStore.getState().setSpectating(next), 0);
+    }
+    id = next;
+    st = id ? s.states[id] : undefined;
+    if (!id) return;
+  }
+  const lane = players.find((q) => q.id === id);
+  if (now < match.countdownEndsAt || !st) {
+    // countdown (or no snapshot yet): sit on the watched duck's lane at the start line
+    sim.x = lane?.x0 ?? 0;
+    sim.progress = 0;
+    sim.z = 0;
+    sim.speed = 0;
+    sim.steer = 0;
+    sim.spectateSnap = false;
+    return;
+  }
+  const age = Math.min(0.5, Math.max(0, (now - st.recvAt) / 1000));
+  const tProg = Math.min(1, st.progress + (st.speed * age) / L);
+  const tz = -tProg * L;
+  // ease normally (≈1 m trail at 60 fps); snap on a target switch or when the watched duck is > 12 m away
+  // (slow frames: the 50 ms dt clamp would otherwise let the anchor fall behind a fast duck)
+  const k = sim.spectateSnap || Math.abs(tz - sim.z) > 12 ? 1 : 1 - Math.exp(-dt * 12);
+  sim.spectateSnap = false;
+  sim.progress += (tProg - sim.progress) * k;
+  sim.z = -sim.progress * L;
+  sim.x += (st.x - sim.x) * k;
+  sim.speed += (st.speed - sim.speed) * k;
+  sim.steer = 0;
+  sim.y = 0;
+  // the environment (wind gusts / veil) is evaluated around the WATCHED duck, from the same shared clock
+  const wind = windAt(biomeIndexAt(sim.progress), sim.matchTime(), sim.seed);
+  sim.env.wind = wind.kind;
+  sim.env.windDir = wind.dir;
+  sim.env.windStrength = wind.strength;
+  sim.env.meteor = false;
+  selectTags(s.states, L, s.myId);
+}
 
 /** module-level so the frame loop never allocates a closure */
 function consumeShield(s: ReturnType<typeof useStore.getState>, what: string) {
@@ -88,6 +147,12 @@ export function Sim() {
     if (s.screen !== 'game' || !s.match) return;
     const dt = Math.min(rawDt, 0.05); // Request #13: hard 50 ms clamp — a stalled tab can never teleport the duck
     const now = performance.now();
+
+    // ---- Request #14: admin spectator — no local duck, `sim` trails the watched racer (camera + culling anchor) ----
+    if (sim.spectator) {
+      spectatorFrame(s, dt, now);
+      return;
+    }
 
     // ---- opponent nametag selection (Request #11): closest ≤ 6 within 45 m ahead ----
     selectTags(s.states, s.match.payload.trackLength, s.myId);

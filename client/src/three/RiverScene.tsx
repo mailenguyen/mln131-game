@@ -27,6 +27,7 @@ export function RiverScene() {
   const match = useStore((s) => s.match);
   const myId = useStore((s) => s.myId);
   const gone = useStore((s) => s.gone);
+  const isSpectator = useStore((s) => s.isSpectator);
   const seed = match?.payload.seed ?? 0;
   const halfWidth = match?.payload.halfWidth ?? 10;
   const trackLength = match?.payload.trackLength ?? 1800;
@@ -38,7 +39,9 @@ export function RiverScene() {
   if (!match || !myId || !layout) return null;
   const { players } = match.payload;
   const me = players.find((p) => p.id === myId);
-  if (!me) return null;
+  // Request #14: the host / admin has no duck — every racer is a RemoteDuck and `sim` (the culling + camera
+  // anchor) trails the watched one, so the river renders around whoever is being watched
+  if (!me && !isSpectator) return null;
 
   return (
     <>
@@ -58,9 +61,9 @@ export function RiverScene() {
 
       {/* order matters: sim first, then ducks, then camera */}
       <Sim />
-      <LocalDuck player={me} />
+      {me && <LocalDuck player={me} />}
       {players
-        .filter((p) => p.id !== myId && !gone.includes(p.id))
+        .filter((p) => (me ? p.id !== myId : true) && !gone.includes(p.id))
         .map((p) => (
           <RemoteDuck key={p.id} player={p} trackLength={trackLength} />
         ))}

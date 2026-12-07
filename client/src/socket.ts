@@ -66,6 +66,10 @@ export const api = {
   resetQuestions: () => emitAck<number>('room:resetQuestions'),
   startMatch: () => emitAck('room:start'),
   restart: () => emitAck('match:restart'),
+  /** Request #14: lobby toggle — watch without a duck (host default) or race; ack data = new isSpectator flag */
+  setSpectating: (spectate: boolean) => emitAck<boolean>('room:setSpectating', { spectate }),
+  /** Request #14 — "Kết thúc sớm" (host only): end the active match at once, everyone goes to the podium */
+  forceEnd: () => emitAck('match:forceEnd'),
   toLobby: () => emitAck('room:lobby'),
   answer: (questionId: number, index: number) => socket.emit('quiz:answer', { questionId, index }),
   pickCard: (pickId: number, kind: EffectKind) => socket.emit('cards:pick', { pickId, kind } satisfies CardsPickPayload),
@@ -124,6 +128,7 @@ socket.on('match:start', (p: MatchStartPayload) => {
 socket.on('players:states', (p: SnapshotPayload) => S().onSnapshot(p));
 
 socket.on('quiz:question', (p: QuizQuestionPayload) => {
+  if (S().isSpectator) return; // Request #14: the server never sends it to a spectator — belt and braces
   S().onQuizQuestion(p);
   sfx.question();
 });

@@ -8,7 +8,8 @@ export function TouchControls() {
   const touch = useIsTouch();
   useTick(4);
   const fx = useStore((s) => s.fx);
-  if (!touch) return null;
+  const isSpectator = useStore((s) => s.isSpectator);
+  if (!touch || isSpectator) return null; // Request #14: a spectator steers nothing
   const inverted = !!fx && fx.kind === 'wobble' && fx.until > performance.now();
 
   const bind = (dir: 'left' | 'right') => ({

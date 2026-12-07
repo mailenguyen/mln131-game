@@ -7,16 +7,138 @@ import { DURATIONS, EFFECT_INFO, LOG_SPEED_MULT, LOG_STUMBLE_MS, PAD_DURATION_MS
 import { formatTime } from '../lib/format';
 import { sfx } from '../lib/sfx';
 import { sim } from '../sim';
-import { compareRankings } from '@shared/ranking';
 import { input } from '../input';
 import { CardPick } from './CardPick';
+import { api } from '../socket';
+import { computeStandings, type Standing } from '../lib/standings';
 
-interface Standing {
-  id: string;
-  nickname: string;
-  color: string;
-  progress: number;
-  x: number;
+/**
+ * Request #14 — "Kết thúc sớm" (host only, racing only). Two-step: the first click arms the button for 3 s
+ * ("Xác nhận kết thúc?"), the second click sends match:forceEnd. `onPointerDown` preventDefault keeps the
+ * keyboard focus away so a later Space (fire) can never re-trigger a focused button by accident.
+ */
+function ForceEndButton() {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pushToast = useStore((s) => s.pushToast);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  const click = async () => {
+    if (busy) return;
+    if (!armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    setBusy(true);
+    const res = await api.forceEnd();
+    setBusy(false);
+    if (!res.ok) pushToast(res.error ?? 'Không thể kết thúc trận đấu.', 'bad');
+  };
+  return (
+    <button
+      type="button"
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={() => void click()}
+      aria-label="Kết thúc sớm"
+      title="Kết thúc trận đấu ngay — mọi người chuyển sang bảng tổng kết"
+      className={`pointer-events-auto rounded-full px-3 py-1 text-xs font-bold text-white shadow-lg ring-1 transition ${
+        armed ? 'animate-pulse bg-rose-600 ring-rose-300' : 'bg-rose-500/90 ring-rose-300/60 hover:bg-rose-500'
+      }`}
+    >
+      {busy ? 'Đang kết thúc…' : armed ? 'Xác nhận kết thúc?' : '⏹ Kết thúc sớm'}
+    </button>
+  );
+}
+
+/** Request #14 — the duck currently watched (bottom-centre banner) + ◀ Trước / Tiếp ▶ cycling in rank order */
+function SpectatorBar({ standings, spectatingId, onCycle }: { standings: Standing[]; spectatingId: string | null; onCycle: (dir: 1 | -1) => void }) {
+  const idx = standings.findIndex((r) => r.id === spectatingId);
+  const cur = idx >= 0 ? standings[idx] : null;
+  return (
+    <div className="pointer-events-auto absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-slate-900/75 px-2 py-1.5 text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-sm sm:bottom-6 sm:text-sm">
+      <button
+        type="button"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => onCycle(-1)}
+        aria-label="Trước"
+        className="rounded-full bg-white/10 px-3 py-1 transition hover:bg-white/25"
+      >
+        ◀ Trước
+      </button>
+      <span className="whitespace-nowrap">
+        👀 Đang theo dõi:{' '}
+        <b style={{ color: cur?.color ?? '#fff', textShadow: '0 1px 2px rgba(0,0,0,.6)' }}>{cur?.nickname ?? '—'}</b> · Hạng #{idx + 1}
+      </span>
+      <button
+        type="button"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => onCycle(1)}
+        aria-label="Tiếp"
+        className="rounded-full bg-white/10 px-3 py-1 transition hover:bg-white/25"
+      >
+        Tiếp ▶
+      </button>
+    </div>
+  );
+}
+
+/** Request #14 — live leaderboard (left panel, collapsible, scrollable): rank · colour · name · status icons · progress / "Đã về đích" */
+function Leaderboard({ standings, myId, spectatingId, onPick, open, onToggle }: { standings: Standing[]; myId: string | null; spectatingId: string | null; onPick: (id: string) => void; open: boolean; onToggle: () => void }) {
+  return (
+    <div className="pointer-events-auto absolute left-3 top-[150px] w-[min(72vw,280px)] rounded-2xl bg-slate-900/55 shadow-lg ring-1 ring-white/15 backdrop-blur-sm sm:left-4 sm:top-[160px]">
+      <button
+        type="button"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between px-3 py-2 text-xs font-bold text-white/90"
+      >
+        <span>📊 Bảng Xếp Hạng</span>
+        <span className="text-white/70">{open ? '▾' : `▸ ${standings.length}`}</span>
+      </button>
+      {open && (
+        <ol className="scroll-thin max-h-[52vh] overflow-y-auto px-1.5 pb-1.5">
+          {standings.map((r, i) => {
+            const st = r.state;
+            const active = r.id === spectatingId;
+            return (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => onPick(r.id)}
+                  aria-label={`Theo dõi ${r.nickname}`}
+                  className={`flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs text-white transition hover:bg-white/15 ${
+                    active ? 'bg-duck-300/25 ring-1 ring-duck-300/70' : ''
+                  }`}
+                >
+                  <span className={`w-6 shrink-0 text-center font-display text-sm font-extrabold ${i === 0 ? 'text-yellow-300' : i < 3 ? 'text-white' : 'text-white/65'}`}>#{i + 1}</span>
+                  <span className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white/60" style={{ background: r.color }} />
+                  <span className="min-w-0 flex-1 truncate font-semibold">
+                    {r.nickname}
+                    {r.id === myId && <span className="ml-1 text-duck-300">(Bạn)</span>}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-0.5 text-[11px] leading-none" aria-hidden>
+                    {st?.shield ? <span title="Khiên">🛡️</span> : null}
+                    {st?.fx?.kind === 'stun' ? <span title="Choáng">💫</span> : null}
+                    {st?.slow ? <span title="Chậm">🐌</span> : null}
+                    {st?.weapon === 'rocket' ? <span title="Tên Lửa Nước">🚀</span> : null}
+                    {st?.weapon === 'sonic' ? <span title="Súng Sóng Âm">📣</span> : null}
+                    {r.offline ? <span title="Mất kết nối">💤</span> : null}
+                  </span>
+                  <span className="w-[58px] shrink-0 text-right tabular text-white/85">{r.finished ? <span className="text-duck-300">Đã về đích</span> : `${Math.floor(Math.min(1, r.progress) * 100)}%`}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 function ProgressTrack({ players, myId, halfWidth }: { players: Standing[]; myId: string; halfWidth: number }) {
@@ -279,6 +401,12 @@ export function HUD() {
   const finishMsById = useStore((s) => s.finishMsById);
   const spectator = useStore((s) => s.spectator);
   const toggleSpectator = useStore((s) => s.toggleSpectator);
+  const isSpectator = useStore((s) => s.isSpectator);
+  const spectatingId = useStore((s) => s.spectatingId);
+  const setSpectating = useStore((s) => s.setSpectating);
+  const cycleSpectate = useStore((s) => s.cycleSpectate);
+  const leaderboardOpen = useStore((s) => s.leaderboardOpen);
+  const toggleLeaderboard = useStore((s) => s.toggleLeaderboard);
   const weapon = useStore((s) => s.weapon);
   const touch = useIsTouch();
 
@@ -289,26 +417,12 @@ export function HUD() {
   const countdownMs = match.countdownEndsAt - now;
   const racing = countdownMs < 0;
 
-  const standings: Standing[] = payload.players
-    .filter((p) => !gone.includes(p.id))
-    .map((p) => ({
-      id: p.id,
-      nickname: p.nickname,
-      color: p.color,
-      progress: states[p.id]?.progress ?? 0,
-      x: states[p.id]?.x ?? p.x0,
-    }))
-    // Request #12 — the SAME race-order comparator as the final podium (shared/ranking.ts): finished racers
-    // first by finish time, everyone else by distance covered; quiz accuracy never plays a part
-    .sort((a, b) =>
-      compareRankings(
-        { finished: finishedIds.includes(a.id), finishMs: finishMsById[a.id] ?? 0, progress: a.progress },
-        { finished: finishedIds.includes(b.id), finishMs: finishMsById[b.id] ?? 0, progress: b.progress },
-        finishedIds.indexOf(a.id),
-        finishedIds.indexOf(b.id),
-      ),
-    );
+  // Request #12/#14 — ONE shared race-order computation (the podium comparator in shared/ranking.ts): finished
+  // racers first by finish time, everyone else by distance covered; quiz accuracy never plays a part.
+  // Feeds the progress track, the rank pill, the live leaderboard and the spectator banner.
+  const standings: Standing[] = computeStandings(payload.players, states, gone, finishedIds, finishMsById);
   const myRank = standings.findIndex((s) => s.id === myId) + 1;
+  const isHost = room?.hostId === myId;
   // live count of racers still on the course (used by the finished badge)
   const stillRacing = payload.players.filter((p) => !gone.includes(p.id) && !finishedIds.includes(p.id)).length;
   const nextQuizSec = nextQuizAt ? Math.max(0, Math.ceil((nextQuizAt - now) / 1000)) : null;
@@ -317,7 +431,7 @@ export function HUD() {
   const boosting = (!!activeFx && (activeFx.kind === 'turbo' || activeFx.kind === 'siphon')) || sim.recoilUntil > now;
   const inverted = !!activeFx && activeFx.kind === 'wobble';
   // environmental hazards around the local duck (shared deterministic gusts / meteors, see sim.env)
-  const env = racing && !finished && !result ? sim.env : null;
+  const env = racing && !finished && !result && !isSpectator ? sim.env : null;
   const envBadge = !env
     ? null
     : env.meteor
@@ -333,7 +447,7 @@ export function HUD() {
   const mudLeft = sim.mudUntil - now;
   const mudK = mudLeft > 0 ? Math.min(1, mudLeft / 600) : 0;
   // armed combat item — kept until fired, no expiry
-  const armed = weapon && racing && !finished && !result ? weapon : null;
+  const armed = weapon && racing && !finished && !result && !isSpectator ? weapon : null;
   const fire = () => {
     if (!armed) return;
     input.fire = true;
@@ -355,7 +469,7 @@ export function HUD() {
       {/* Request #10: rocket cyan flash / sonic white flash / portal violet-cyan warp flash */}
       <ScreenFlashes />
       {/* Portal cooldown: a gate cannot catch you again for 3.5 s (hidden while the 1.2 s grace runs) */}
-      {sim.portalCooldownUntil > now && sim.portalGraceUntil <= now && racing && !finished && (
+      {sim.portalCooldownUntil > now && sim.portalGraceUntil <= now && racing && !finished && !isSpectator && (
         <div className="animate-pop-in absolute left-1/2 top-[196px] -translate-x-1/2 rounded-full bg-purple-500/80 px-3 py-1 text-xs font-bold text-white shadow ring-1 ring-purple-300/60">
           {'✨ Cổng hồi · '}{Math.ceil((sim.portalCooldownUntil - now) / 100) / 10}s
         </div>
@@ -375,13 +489,14 @@ export function HUD() {
             ⏱ {formatTime(remaining)}
           </div>
           <div className="glass rounded-full px-3 py-1 text-xs font-semibold text-white/85">
-            {myRank > 0 ? `Hạng ${myRank}/${standings.length}` : ''}
+            {isSpectator ? '👁 Quan sát' : myRank > 0 ? `Hạng ${myRank}/${standings.length}` : ''}
           </div>
           {envBadge && (
             <div className={`animate-pop-in rounded-full px-3 py-1 text-xs font-bold shadow-lg ring-1 ${envBadge.cls}`}>
               {envBadge.icon} {envBadge.text}
             </div>
           )}
+          {isHost && racing && !result && <ForceEndButton />}
           <button
             onClick={toggleMuted}
             className="glass pointer-events-auto rounded-full px-2.5 py-1 text-sm transition hover:bg-white/20"
@@ -392,15 +507,24 @@ export function HUD() {
         </div>
         <ProgressTrack players={standings} myId={myId} halfWidth={payload.halfWidth} />
         {/* Request #11b: shown once the cards are gone — the countdown to the next question starts right after the pick */}
-        {nextQuizSec !== null && !quiz && !cards && racing && !result && !finished && (
+        {nextQuizSec !== null && !quiz && !cards && racing && !result && !finished && !isSpectator && (
           <div className="rounded-full bg-slate-900/60 px-3 py-1 text-xs font-semibold text-white/85 ring-1 ring-white/10">
             ❓ Câu hỏi tiếp theo sau <span className="tabular text-duck-300">{nextQuizSec}s</span>
           </div>
         )}
       </div>
 
+      {/* Request #14 — admin spectator: live leaderboard (left) + "Đang theo dõi" banner (bottom); no duck, no
+          steering / fire / quiz / cards / mud — those are all keyed to the local player and stay hidden */}
+      {isSpectator && !result && (
+        <>
+          <Leaderboard standings={standings} myId={myId} spectatingId={spectatingId} onPick={setSpectating} open={leaderboardOpen} onToggle={toggleLeaderboard} />
+          <SpectatorBar standings={standings} spectatingId={spectatingId} onCycle={cycleSpectate} />
+        </>
+      )}
+
       {/* Finished: locked placement + waiting state (quiz/cards never show from here on) */}
-      {finished && !result && (
+      {finished && !result && !isSpectator && (
         <div className="absolute inset-x-0 top-[128px] flex flex-col items-center gap-2 px-3 sm:top-[140px]">
           <div className="animate-pop-in rounded-full bg-duck-400 px-5 py-2 font-display text-base font-extrabold text-slate-900 shadow-lg ring-2 ring-white/80">
             🏁 Đã về đích · Hạng #{finished.place}
@@ -421,7 +545,7 @@ export function HUD() {
       {/* Mystery cards + toasts (top-centre, track stays visible) */}
       {!finished && (
       <div className="absolute inset-x-0 top-[128px] flex flex-col items-center gap-2 px-3 sm:top-[140px]">
-        <CardPick />
+        {!isSpectator && <CardPick />}
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -460,12 +584,16 @@ export function HUD() {
       )}
 
       {/* Buff / debuff badges */}
-      <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-6">
-        <StatusBadge badge={buffBadge(activeFx, shieldActive ? shieldUntil : null, now)} />
-      </div>
-      <div className="absolute bottom-4 right-4 sm:bottom-6 sm:right-6">
-        <StatusBadge badge={debuffBadge(activeFx, now)} />
-      </div>
+      {!isSpectator && (
+        <>
+          <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-6">
+            <StatusBadge badge={buffBadge(activeFx, shieldActive ? shieldUntil : null, now)} />
+          </div>
+          <div className="absolute bottom-4 right-4 sm:bottom-6 sm:right-6">
+            <StatusBadge badge={debuffBadge(activeFx, now)} />
+          </div>
+        </>
+      )}
 
       <CountdownOverlay ms={countdownMs} />
     </div>

@@ -18,7 +18,7 @@ export type EffectKind =
 export type WeaponKind = 'rocket' | 'sonic';
 export type AccessoryId = 'none' | 'cap' | 'glasses' | 'crown';
 export type RoomStatus = 'lobby' | 'racing' | 'finished';
-export type MatchEndReason = 'finish' | 'timeout'; // 'finish' = every racer crossed the line
+export type MatchEndReason = 'finish' | 'timeout' | 'forceEnd'; // 'finish' = every racer crossed the line; 'forceEnd' = host ended it early (Request #14)
 
 /** Question bank schema — see shared/questions.json */
 export interface Question {
@@ -46,6 +46,8 @@ export interface PlayerState {
   weapon: WeaponKind | null;
   /** combat slow (rocket / sonic) that may run alongside a stun */
   slow: { rem: number; mult: number } | null;
+  /** Request #14: the human behind this duck is disconnected (within the reconnect grace) — spectators skip it */
+  offline?: boolean;
 }
 
 export interface PlayerInfo {
@@ -56,6 +58,8 @@ export interface PlayerInfo {
   accessory: AccessoryId;
   isBot: boolean;
   isHost: boolean;
+  /** Request #14: watches the match without a duck (the room creator is a spectator by default) */
+  isSpectator: boolean;
 }
 
 export interface RoomState {

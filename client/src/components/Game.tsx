@@ -36,9 +36,15 @@ function FinishSplash() {
   const result = useStore((s) => s.result)!;
   const myId = useStore((s) => s.myId);
   const iWon = result.winnerId === myId;
+  const isSpectator = useStore((s) => s.isSpectator);
   const myPlace = result.rankings.find((r) => r.id === myId)?.place;
-  const title = result.reason === 'timeout' ? 'HẾT GIỜ! ⏰' : iWon ? 'VỀ ĐÍCH! 🏆' : 'KẾT THÚC! 🏁';
-  const sub = iWon ? 'Bạn là vịt nhanh nhất dòng sông!' : `Bạn xếp hạng ${myPlace ?? '?'} · đang tổng kết…`;
+  const title =
+    result.reason === 'timeout' ? 'HẾT GIỜ! ⏰' : result.reason === 'forceEnd' ? 'KẾT THÚC SỚM! 🏁' : iWon ? 'VỀ ĐÍCH! 🏆' : 'KẾT THÚC! 🏁';
+  const sub = isSpectator
+    ? `Chủ phòng đã kết thúc trận đấu · ${result.winnerNickname ?? '—'} về nhất · đang tổng kết…`
+    : iWon
+    ? 'Bạn là vịt nhanh nhất dòng sông!'
+    : `Bạn xếp hạng ${myPlace ?? '?'} · đang tổng kết…`;
   return (
     <div className="pointer-events-none absolute inset-0 z-40 flex animate-fade-in flex-col items-center justify-center bg-slate-900/40">
       <div className="text-shadow-lg animate-count-pop font-display text-5xl font-extrabold text-white sm:text-7xl">{title}</div>

@@ -19,7 +19,8 @@ const LETTERS = ['A', 'B', 'C', 'D'];
  */
 export function QuizModal() {
   useTick(10);
-  const quiz = useStore((s) => (s.finished || s.result ? null : s.quiz));
+  // Request #14: the admin spectator has no duck and never answers (the server does not even send the popup)
+  const quiz = useStore((s) => (s.finished || s.result || s.isSpectator ? null : s.quiz));
   const qid = quiz?.questionId ?? null;
   const endsAt = quiz?.endsAt ?? 0;
   const selected = quiz?.selected ?? null;

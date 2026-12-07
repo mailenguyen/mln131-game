@@ -32,7 +32,12 @@ export function Lobby() {
   const isHost = room.hostId === myId;
   const players = room.players;
   const bots = players.filter((p) => p.isBot);
-  const total = players.length;
+  // Request #14: spectators (host / admin by default) watch without a duck — they count against neither the
+  // 30-duck cap nor MIN_PLAYERS and never appear in rankings
+  const spectators = players.filter((p) => p.isSpectator);
+  const racers = players.filter((p) => !p.isSpectator);
+  const total = racers.length;
+  const iAmSpectator = players.find((p) => p.id === myId)?.isSpectator ?? false;
   const jsonText = text ?? JSON.stringify(questions ?? [], null, 2);
 
   const act = async (key: string, fn: () => Promise<{ ok: boolean; error?: string }>) => {
@@ -127,8 +132,9 @@ export function Lobby() {
           </div>
           <div className="text-right text-sm text-white/80">
             <div>
-              <b>{total}</b> / {room.maxPlayers} người chơi
+              <b>{total}</b> / {room.maxPlayers} vịt đua
             </div>
+            {spectators.length > 0 && <div className="text-white/65">{spectators.length} quan sát</div>}
           </div>
         </header>
 
@@ -154,6 +160,7 @@ export function Lobby() {
                     </div>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       {p.isHost && <Badge tone="gold">👑 Chủ phòng</Badge>}
+                      {p.isSpectator && <Badge tone="good">👁 Quan sát</Badge>}
                       {p.isBot && <Badge>🤖 Bot</Badge>}
                     </div>
                   </div>
@@ -218,6 +225,30 @@ export function Lobby() {
               <SectionTitle>Bắt đầu</SectionTitle>
               {isHost ? (
                 <>
+                  {/* Request #14: the host watches by default — opt in to race here (lobby only) */}
+                  {room.status === 'lobby' && (
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        aria-pressed={!iAmSpectator}
+                        disabled={busy === 'spec'}
+                        onClick={() => void act('spec', () => api.setSpectating(!iAmSpectator))}
+                        className={`flex w-full items-center justify-between rounded-2xl px-4 py-2.5 text-left text-sm font-semibold ring-1 transition ${
+                          iAmSpectator ? 'bg-white/10 text-white/85 ring-white/15 hover:bg-white/15' : 'bg-duck-300/20 text-white ring-duck-300/60 hover:bg-duck-300/25'
+                        }`}
+                      >
+                        <span>🦆 Chủ phòng tham gia đua</span>
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${iAmSpectator ? 'bg-white/15 text-white/80' : 'bg-duck-300 text-slate-900'}`}>
+                          {iAmSpectator ? 'TẮT' : 'BẬT'}
+                        </span>
+                      </button>
+                      <p className="mt-1.5 text-xs text-white/65">
+                        {iAmSpectator
+                          ? '👁 Bạn chỉ quan sát: không có vịt, không nhận câu hỏi, không bị xếp hạng — có nút "Kết thúc sớm" và bảng xếp hạng trực tiếp.'
+                          : 'Bạn sẽ có một vịt đua như mọi người.'}
+                      </p>
+                    </div>
+                  )}
                   <Button size="lg" className="w-full" disabled={room.status !== 'lobby' || total < MIN_PLAYERS || busy === 'start'} onClick={() => void act('start', api.startMatch)}>
                     {busy === 'start' ? (
                       <>
@@ -229,7 +260,7 @@ export function Lobby() {
                   </Button>
                   {room.status === 'lobby' && total < MIN_PLAYERS && (
                     <p className="mt-2 text-center text-sm text-white/70">
-                      Cần {MIN_PLAYERS} người chơi
+                      Cần {MIN_PLAYERS} vịt đua — thêm Bot hoặc bật "Chủ phòng tham gia đua"
                     </p>
                   )}
                 </>

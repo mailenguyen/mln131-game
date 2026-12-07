@@ -59,6 +59,23 @@ Every 3D asset is procedural low-poly geometry — no `.glb`/texture downloads, 
   from a **1 s noise buffer generated once**. Verified by `rocket-raf.probe.mjs` (Tests): main-thread gap ≤ 29 ms
   and `gl.render` ≤ 18 ms across fire → impact → stun with two rockets in the air, 0 long tasks — the same probe
   records a 715 ms stall on the #12 build.
+- **Chủ phòng = khán giả, Bảng Xếp Hạng sống (Update #14).** The room creator is a **spectator by default**
+  (`isSpectator: true`): the lobby shows the 👁 Quan sát badge and the toggle **🦆 Chủ phòng tham gia đua**
+  (TẮT by default; the host may also opt in to race, and any player may switch while still in the lobby). A
+  spectator has **no duck, no lane, no `progress`** on the server — it is outside the **30-duck racer cap**
+  (30 racers + 1 host spectator), `MIN_PLAYERS`, bumps, weapon targeting, quiz popups, mystery cards and the
+  podium standings — but receives the **full `players:states` feed** (positions, buffs / debuffs, shields,
+  weapons) plus every combat / portal event. In game, the spectator HUD hides the local duck, crown, halo,
+  steering, fire button, quiz, cards, mud splatter and the finished panel; a bottom banner **👀 Đang theo dõi:
+  Tên · Hạng #N** with **◀ Trước / Tiếp ▶** follows one racer (the leader at the start; auto-switches when the
+  watched duck disconnects or leaves), a **third-person chase camera** sits behind that duck, and the
+  **left-side semi-transparent scrollable Bảng Xếp Hạng** (collapsible) lists every racer strictly in race
+  order — rank badge, colour, nickname, progress % or **Đã về đích**, status icons 🛡️ 💫 🐌 🚀 📣 💤 — and
+  **clicking a row switches the camera to that duck** (row highlighted). **Culling (−25 m … +130 m), biomes,
+  weather and the camera all anchor on the watched duck's `z`**, never on the start line. The host alone sees
+  the top-HUD **🏁 Kết thúc sớm** button during a race: 2-step confirm (first click → **Xác nhận kết thúc?**
+  for 3 s, second click fires) → `match:forceEnd` → everyone (racers + host) lands on the podium together with
+  the race-order ranking: finished ducks by finish time, then the unfinished (incl. disconnected) by distance.
 - **Đã về đích · Hạng #N.** The instant you cross the line your placement and finish time are locked and the
   server broadcasts `player:finished` (`{place, finishMs, remaining}`). From then on you are a spectator of your
   own coasting duck: the speed glides to zero over ~4 s past the line, **no more quiz questions, mystery cards or
@@ -315,16 +332,17 @@ client/                 React + Vite + Tailwind + R3F
                         physics + obstacle collisions + portal detection + fire trigger), RemoteDuck (sprite tags +
                         active-window culling), NameTag / labels (cached canvas textures), window (−25/+130 m culling),
                         particles (global 36-cap ring), RiverScene, PodiumScene
-  src/store.ts          zustand store (room / match / quiz / card offer / effects / toasts / combat projectiles, ripples, bumps)
+  src/store.ts          zustand store (room / match / quiz / card offer / effects / toasts / combat projectiles, ripples, bumps; #14 spectator state: isSpectator, spectatingId, leaderboardOpen)
+  src/lib/standings.ts  #14 one race-order standings helper (computeStandings / pickSpectateTarget) for the HUD track, rank pill, live leaderboard and the spectate target
   src/socket.ts         Socket.io client + event → store wiring + ack helpers
   src/sim.ts            Mutable per-frame state of the local duck incl. the seeded layout (no React re-renders)
 server/                 Node + Socket.io (authoritative)
   src/index.ts          Express static + Socket.io bootstrap
   src/rooms.ts          Room / match state machine, quiz scheduler, card offers, bots, obstacle sim, duck bumps + projectiles, portal teleports, rankings
   src/handlers.ts       Socket event handlers & permissions (host-only actions)
-  test/e2e.mjs          End-to-end protocol test (78 checks incl. #12 race-order ranking + --timeout-mode + --combat-mode 55; TEST_HOOKS=1 enables test:finishBot / test:armWeapon / test:resetFighter / test:portal / test:portalCooldown / test:portalSites)
-  test/layout.test.mjs  River generator + constants + portals + render-budget + quiz-pacing + #12 ranking/FX-budget + #13 zero-freeze rocket-fire unit test (135 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
-  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / #12 36-particle cap, quiz pacing #11b, rocket frame-time #13, mine look, #10 FX screenshots)
+  test/e2e.mjs          End-to-end protocol test (95 checks incl. #12 race-order ranking + #14 host spectator / forceEnd + --timeout-mode + --combat-mode 55; TEST_HOOKS=1 enables test:finishBot / test:armWeapon / test:resetFighter / test:portal / test:portalCooldown / test:portalSites)
+  test/layout.test.mjs  River generator + constants + portals + render-budget + quiz-pacing + #12 ranking/FX-budget + #13 zero-freeze rocket-fire + #14 spectator / leaderboard / forceEnd source-scan unit test (143 checks: determinism, clear gaps, bounds, hit tests, biome zones, mines/paddles/ice/ramps, meteors & wind, card pools, combat constants, mine look, portal phases / outcome bounds / clamps)
+  test/probes/          Playwright browser probes (combat incl. #11 markers / tags / #12 36-particle cap, quiz pacing #11b, rocket frame-time #13, spectator mode + leaderboard + Kết thúc sớm #14, mine look, #10 FX screenshots)
 scripts/dev.mjs         Runs server + client together for development
 ```
 
@@ -361,16 +379,17 @@ Two ways to use your own bank:
 | Direction | Event | Purpose |
 |---|---|---|
 | → | `room:create` / `room:join` / `room:rejoin` / `room:leave` | membership (acks with Vietnamese errors) |
-| → | `room:addBot` / `room:removeBot` / `room:setQuestions` / `room:resetQuestions` / `room:start` / `match:restart` / `room:lobby` | host-only actions |
+| → | `room:addBot` / `room:removeBot` / `room:setQuestions` / `room:resetQuestions` / `room:start` / `match:restart` / `room:lobby` / `match:forceEnd` | host-only actions (`match:forceEnd` = **Kết thúc sớm**: racing only, ack; ends the match with `reason: forceEnd`, #14) |
+| → | `room:setSpectating` `{spectate: boolean}` (ack) | any human, **lobby only**, on themselves: race or watch (#14). The creator starts as a spectator (`isSpectator: true`); non-hosts default to racing |
 | → | `player:state` `{x, progress, speed, portal?}` ~12 Hz | local duck position; `portal: siteId` = "I just swam into active gate #siteId" → the server authorises the teleport (below) |
 | → | `quiz:answer` `{questionId, index}` | answer |
 | → | `cards:pick` `{pickId, kind}` | pick one of the three offered mystery cards (`kind` must be in the offer) |
 | → | `shield:consumed` | the local shield absorbed a log hit (client-side collision) → server clears it |
 | → | `combat:fire` `{kind}` (ack `{ok, id}`) | launch the armed *Tên Lửa Nước* / *Súng Sóng Âm* (rejected without an armed item, one shot each; armed items never expire) |
 | → | `clock:sync` (ack) | clock offset for countdown accuracy |
-| ← | `room:update` | lobby state (question bank only to the host) |
+| ← | `room:update` | lobby state (question bank only to the host; `isSpectator` per player, #14) |
 | ← | `match:start` | lanes, track size, countdown/end timestamps, **`seed`** for the shared river layout (`resume` on reconnect) |
-| ← | `players:states` ~15 Hz | snapshot incl. active effects & shield |
+| ← | `players:states` ~15 Hz | snapshot incl. active effects & shield — the **same full feed goes to spectators**; `offline: true` marks a disconnected human (#14) |
 | ← | `quiz:question` / `quiz:ended` | synchronized quiz lifecycle |
 | ← | `quiz:result` | sent to *you* on answer/timeout: `correct`, `correctIndex`, **`cards[3]`** (buff or debuff pool), `pickId`, `nextQuizAt` (#11b) — no instant effect anymore |
 | ← | `cards:applied` | confirmation after a pick (or the server's 4.5 s auto-pick): `effect`, `blocked`, `targetNickname`, `auto` |
@@ -378,7 +397,7 @@ Two ways to use your own bank:
 | ← | `combat:spawn` `{id, kind: rocket\|sonic\|egg, ownerId, x, z, targetId, heading?, t}` (`heading` = rocket launch direction, 0 = forward, ±π = rear-lock) · `combat:remove` `{id, x, z, hit, victimId}` · `combat:hit` `{kind, victimId, byId, x, z, blocked, push}` | server-side projectiles & hits → rockets/eggs/ripples/bursts on every client |
 | ← | `bump:hit` `{aId, bId, x, z, dir, heavy, rammerId}` | duck–duck bump (sparks + `BUMP!` label + recoil) |
 | ← | `portal:teleport` `{playerId, nickname, siteId, kind: forward\|lateral\|back, dz, x, z, progress, fromX, fromZ, t}` | a duck went through a Cổng Dịch Chuyển — everyone renders departure/arrival bursts; the moved duck also snaps its local position, gets the 1.2 s grace, 3.5 s cooldown, warp flash + toast |
-| ← | `player:finished` / `player:left` / `match:end` | results & rankings |
+| ← | `player:finished` / `player:left` / `match:end` | results & rankings (`match:end.reason`: `finish` \| `timeout` \| `forceEnd`, #14) |
 
 The server is authoritative for timing, answers, card offers, effects, **bumps and projectiles**, bots, finish detection
 and rankings; each client simulates only its own duck (including obstacle collisions against the seeded layout) and
@@ -471,7 +490,7 @@ cd server
 node --import tsx test/layout.test.mjs                              # river generator: determinism, multi-gap waves, scaling 2→30 players, bounds, hit tests, #12 ranking comparator + meteor ≤ 4 guarantee + FX caps, moving/crossing logs, mines, paddles, ice strips, ramps, biome zone rules, wind/meteor determinism, card pools & combat constants, mine look, #9 weapon persistence / rear-lock / 360, #13 no dynamic lights / static rocket assets / 0.05 s dt clamp / sfx budget / warm-up render° sonic / mud overlay wiring, #10 1800 m scaling (waves ×1.5, 4 biomes, meteors) + portals (deterministic sites, 2 s warning → 8 s active cycle, catch radius, 50/30/20 odds, outcome ranges, finish/start clamps, toasts) + FX wiring + #11 render budget (no <Html> labels, sprite pools, dpr ≤ 1.5, no shadow maps, window culling, shared geometry, particle cap, snapshot cadence / rounding) + #11b quiz pacing (close on the last card pick, `nextQuizAt` in `quiz:result`, badge only after the cards) (113 checks)
 
 PORT=3002 MATCH_DURATION_MS=90000 QUIZ_INTERVAL_MS=1500 TEST_HOOKS=1 node --import tsx src/index.ts &
-TEST_URL=http://localhost:3002 node test/e2e.mjs                 # lobby, quiz → cards, shield block, auto-pick, wobble, obstacles seed, 1st place ≠ end, finished players frozen out of quizzes, all-finished → podium, restart, rejoin, host migration (68 checks)
+TEST_URL=http://localhost:3002 node test/e2e.mjs                 # lobby, quiz → cards, shield block, auto-pick, wobble, obstacles seed, 1st place ≠ end, finished players frozen out of quizzes, all-finished → podium, restart, rejoin, host migration + #14 spectator mode (creator = spectator, no lane / no quiz / no input, 30-cap on racers only, non-host forceEnd rejected, host forceEnd → podium on both pages) (95 checks)
 node /tmp/pw/probe17.mjs                                           # in-browser probe (Playwright, TEST_HOOKS server): 4 biome screenshots, sandstorm/blizzard gust physics + HUD badge, no gust outside desert/glacier, mine/paddle/ice/crossing-log/ramp screenshots, ice boost (+45 %, low grip), ramp arc (y > 0), meteor warning → fall → impact, meteor stun toast
 # (restart the server with MATCH_DURATION_MS=8000 first)
 TEST_URL=http://localhost:3002 node test/e2e.mjs --timeout-mode  # 5-minute-limit path (shortened): unfinished racers ranked by distance
@@ -480,6 +499,8 @@ PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # in-browser c
 PW_DIR=/tmp/pw node test/probes/fx-shots.probe.mjs                 # #10 FX screenshots (82–89): freezes each burst mid-animation so the 1–2 fps headless renderer lands inside it
 PW_DIR=/tmp/pw node test/probes/rocket-raf.probe.mjs                # #13 frame-time probe (Playwright, TEST_HOOKS server, 480×300 → ≥ 2 fps headless): Space → spawn → impact → stun, 3 rockets incl. two in the air at once; rAF deltas + main-thread heartbeat gaps + gl.render cost + long tasks per window vs the page's own pre-fire baseline (715 ms stall on the #12 build, ≤ 29 ms on #13); PW_VIEWPORT / PW_WARMUP_MS override the defaults
 # CLIENT_DIST=/path/to/candidate/build lets a :3002 test server serve another build than client/dist (keep :3001 on the verified one)
+# #14: restart the :3002 server with QUIZ_INTERVAL_MS=1500 (the quiz step needs a question within the probe's window)
+PW_DIR=/tmp/pw node test/probes/spectator.probe.mjs                # #14 spectator mode (Playwright, TEST_HOOKS server, host + guest + 2 bots): lobby badge / toggle / counts, spectator enters the game without a duck, leaderboard + banner + Trước / Tiếp, culling anchor on the watched duck, no quiz for the spectator, click-to-spectate + cycle + collapse, 2-step Kết thúc sớm → podium on both pages, no console errors (screenshots 97–98)
 PW_DIR=/tmp/pw node test/probes/quiz-pacing.probe.mjs               # #11b quiz pacing (default 7 s server): no badge while the cards are up, quiz:ended ≤ 1 s after the pick, badge 3–7 s right after the cards, next question ≈ 7 s after the pick (2 rounds, screenshot 93)
 node test/probes/mine-look.probe.mjs                              # mine look: body emissive blinks 0.15 ↔ 1.0 on a 1.1 s cadence, lit/dark screenshots
 # #12 in e2e.mjs (main mode): a third match where the host answers WRONG and crosses first while guest2 answers RIGHT and
@@ -491,6 +512,44 @@ PW_DIR=/tmp/pw node test/probes/combat.probe.mjs                  # also writes 
 
 ## 📝 Changelog
 
+- **Update #14** — **Host / admin spectator mode, clickable live leaderboard, "Kết thúc sớm".**
+  *Spectator = a real role, not a hidden duck:* `Player.isSpectator` (server) / `PlayerInfo.isSpectator`
+  (lobby) — `room:create` adds the creator with `addHuman(…, spectator = true)`; `Room.racers` =
+  active humans + bots minus spectators feeds **everything a racer does**: lanes, `participants`,
+  `MIN_PLAYERS` / `MAX_PLAYERS` (30 racers + 1 host spectator), the `addBot` cap, `liveRacers()`,
+  bumps, weapon targeting, `allFinished()`, `buildRankings()` and the per-socket `quiz:question`
+  (`startQuiz` skips spectator sockets; a reconnecting spectator gets no question either). Spectators
+  still `socketsJoin(matchRoom)` so they receive `match:start` (`resume: undefined`), the full
+  `players:states` (~15 Hz, now with `offline: true` for disconnected humans), `combat:*`, `bump:hit`,
+  `portal:teleport`, `player:finished` and `match:end`. `room:setSpectating {spectate}` (any human,
+  lobby only, on themselves; non-boolean → "Tham số không hợp lệ.", mid-race → "Không thể đổi khi
+  trận đấu đang diễn ra.") backs the lobby toggle **🦆 Chủ phòng tham gia đua** (TẮT = watch, the
+  default for the host). *Client:* `store.setMatch` derives `isSpectator` from "my id is not in
+  `match.payload.players`" and calls `startSpectatorSim()`; `sim.spectator` makes `Sim.tsx`'s frame
+  loop run `spectatorFrame` (drives `sim.x / z / progress / speed` from the watched snapshot with the
+  same dead-reckoning as `RemoteDuck`, eases at 12/s, **snaps on a target switch or a > 12 m gap**,
+  never `setState` in `useFrame` — the rare auto-switch is deferred with `setTimeout(…, 0)`), so the
+  **camera, the −25 / +130 m culling window, biomes and weather all anchor on the watched duck**.
+  `RiverScene` renders no `LocalDuck` for a spectator and every racer as a `RemoteDuck`.
+  `lib/standings.ts` is the single race-order standings source (`computeStandings` on the shared
+  `compareRankings`, `pickSpectateTarget` = current #1 still racing, else next); it feeds the HUD
+  track, the rank pill (👁 Quan sát for a spectator), the **Bảng Xếp Hạng** panel (left, semi-transparent,
+  collapsible, scrollable; rank badge · colour · nickname · % or Đã về đích · 🛡️ 💫 🐌 🚀 📣 💤; **click
+  a row → `setSpectating(id)`**, highlighted) and the **👀 Đang theo dõi: Tên · Hạng #N** banner with
+  ◀ Trước / Tiếp ▶ (`cycleSpectate`, rank order, wraps around). Hidden for spectators: fire button,
+  cards, quiz modal, touch steering, buff badges, environment / portal chips, the finished panel.
+  `onSnapshot` / `onPlayerLeft` move off an offline or gone target. *"Kết thúc sớm":* `match:forceEnd`
+  (ack) → `Room.forceEnd` (non-host → "Chỉ chủ phòng mới có thể kết thúc trận đấu sớm.", no race →
+  "Không có trận đấu đang diễn ra.") → `endMatch('forceEnd')` → the shared race-order ranking
+  (finished by `finishTimeMs`, then unfinished incl. disconnected by `progress`) → podium on every
+  page ("Chủ phòng đã kết thúc trận đấu sớm", `KẾT THÚC SỚM! 🏁`). The HUD button is host-only and
+  racing-only, 2-step (`Xác nhận kết thúc?` for 3 s, `onPointerDown` prevented so the click never
+  reaches the canvas). *Tests:* layout **143** (+8 source-scan checks), e2e main **95** (+17: creator
+  spectator, joiners race, 3 racers / no lane / no resume for the host, snapshots without the host,
+  no quiz to the spectator, spectator input / fire ignored, non-host forceEnd rejected, host forceEnd →
+  both pages `reason = forceEnd`, podium `1. Finisher · 2. guest 42 % · 3. bot`, re-forceEnd rejected,
+  lobby return, mid-race toggle rejected), new `spectator.probe.mjs` **8 / 8**, combat 19 / 19,
+  pacing 11 / 11, rocket-raf 6 / 6 — all green on the shipped build.
 - **Update #13** — **No multi-second freeze when firing the Water Rocket (`Space` / 🔥).**
   *Root cause (measured):* the launch path is cheap (store `set` + `sfx.fire()` + ack; no geometry / texture /
   light work), but the first rocket **impact** showed three materials for the very first time — the blast ring

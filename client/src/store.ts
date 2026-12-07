@@ -39,7 +39,8 @@ import {
 } from '@shared/constants';
 import { toLocal } from './clock';
 import { randomNickname } from './lib/random';
-import { resetSim, sim, stopSim } from './sim';
+import { resetSim, sim, startSpectatorSim, stopSim } from './sim';
+import { computeStandings, pickSpectateTarget } from './lib/standings';
 import { saveSession, clearSession } from './socket-session';
 
 export type Screen = 'home' | 'lobby' | 'game' | 'podium';
@@ -184,6 +185,10 @@ interface GameState {
   finishMsById: Record<string, number>;
   /** Finished players may switch to a spectator camera following the leading unfinished racer */
   spectator: boolean;
+  /** Request #14 — admin spectator (host / admin with no duck in this match): the camera trails `spectatingId` */
+  isSpectator: boolean;
+  spectatingId: string | null;
+  leaderboardOpen: boolean;
   muted: boolean;
   // ---- combat (Request #8) ----
   /** armed, unfired Tên Lửa Nước / Súng Sóng Âm (null once fired / fizzled) */
@@ -248,6 +253,10 @@ interface GameState {
   onMatchEnd(p: MatchEndPayload): void;
   onPlayerFinished(p: PlayerFinishedPayload): void;
   toggleSpectator(): void;
+  /** Request #14: click a leaderboard row / cycle ◀ ▶ / auto-switch when the watched duck leaves */
+  setSpectating(id: string | null): void;
+  cycleSpectate(dir: 1 | -1): void;
+  toggleLeaderboard(): void;
   showPodium(): void;
   pushToast(text: string, tone: Toast['tone']): void;
   toggleMuted(): void;
@@ -276,6 +285,9 @@ export const useStore = create<GameState>((set, get) => ({
   finishedIds: [],
   finishMsById: {},
   spectator: false,
+  isSpectator: false,
+  spectatingId: null,
+  leaderboardOpen: true,
   muted: loadMuted(),
   weapon: null,
   projectiles: {},
@@ -316,6 +328,9 @@ export const useStore = create<GameState>((set, get) => ({
       finishedIds: [],
       finishMsById: {},
       spectator: false,
+      isSpectator: false,
+      spectatingId: null,
+      leaderboardOpen: true,
       fx: null,
       shieldUntil: null,
       states: {},
@@ -340,10 +355,16 @@ export const useStore = create<GameState>((set, get) => ({
   },
 
   setMatch: (payload) => {
-    const me = payload.players.find((p) => p.id === get().myId);
-    if (!me) return;
+    const myId = get().myId;
+    const me = payload.players.find((p) => p.id === myId);
     const countdownEndsAt = toLocal(payload.countdownEndsAt);
-    resetSim(me, payload.halfWidth, payload.trackLength, payload.seed, { ...(payload.resume ?? null), countdownEndsAt });
+    if (me) {
+      resetSim(me, payload.halfWidth, payload.trackLength, payload.seed, { ...(payload.resume ?? null), countdownEndsAt });
+    } else {
+      // Request #14: no duck for me in this match → host / admin spectator. `sim` becomes the camera anchor
+      // that trails the leader (pickSpectateTarget), so culling / biomes / camera all centre on the watched duck.
+      startSpectatorSim(payload.halfWidth, payload.trackLength, payload.seed, countdownEndsAt);
+    }
     set({
       match: {
         payload,
@@ -359,6 +380,9 @@ export const useStore = create<GameState>((set, get) => ({
       finishedIds: [],
       finishMsById: {},
       spectator: false,
+      isSpectator: !me,
+      spectatingId: me ? null : pickSpectateTarget(payload.players, {}, [], [], {}),
+      leaderboardOpen: true,
       fx: null,
       shieldUntil: null,
       states: {},
@@ -380,6 +404,12 @@ export const useStore = create<GameState>((set, get) => ({
     const recvAt = performance.now();
     const states: Record<string, RemoteState> = {};
     for (const id in p.states) states[id] = { ...p.states[id], recvAt };
+    const s = get();
+    // Request #14: the watched duck's human disconnected → move on to the next live racer right away
+    if (s.isSpectator && s.spectatingId && states[s.spectatingId]?.offline && s.match) {
+      set({ states, spectatingId: pickSpectateTarget(s.match.payload.players, states, s.gone, s.finishedIds, s.finishMsById, s.spectatingId) });
+      return;
+    }
     set({ states });
   },
 
@@ -631,10 +661,24 @@ export const useStore = create<GameState>((set, get) => ({
     sim.slowMult = mult;
   },
 
-  onPlayerLeft: (id) => set((s) => (s.gone.includes(id) ? {} : { gone: [...s.gone, id] })),
+  onPlayerLeft: (id) =>
+    set((s) => {
+      if (s.gone.includes(id)) return {};
+      const gone = [...s.gone, id];
+      // Request #14: never keep watching a duck that left
+      if (s.isSpectator && s.spectatingId === id && s.match) {
+        return { gone, spectatingId: pickSpectateTarget(s.match.payload.players, s.states, gone, s.finishedIds, s.finishMsById, id) };
+      }
+      return { gone };
+    }),
   onPlayerFinished: (p) => {
     const s = get();
+    // Request #14: EVERY finisher is recorded (not only me) → the live leaderboard shows "Đã về đích" and
+    // sorts by real finish times for everyone; the spectator banner reads the live rank from the same data
+    const finishedIds = [...new Set([...s.finishedIds, p.playerId])];
+    const finishMsById = { ...s.finishMsById, [p.playerId]: p.finishMs };
     if (p.playerId !== s.myId) {
+      set({ finishedIds, finishMsById });
       s.pushToast(`🏁 ${p.nickname} đã về đích · Hạng #${p.place}`, 'info');
       return;
     }
@@ -643,14 +687,30 @@ export const useStore = create<GameState>((set, get) => ({
     sim.finishMs = p.finishMs;
     set({
       finished: { place: p.place, finishMs: p.finishMs, remaining: p.remaining },
-      finishedIds: [...new Set([...s.finishedIds, p.playerId])],
-      finishMsById: { ...s.finishMsById, [p.playerId]: p.finishMs },
+      finishedIds,
+      finishMsById,
       quiz: null,
       cards: null,
       flash: null,
     });
   },
   toggleSpectator: () => set((s) => ({ spectator: !s.spectator })),
+  // ---- Request #14: admin spectator target ------------------------------------------------------------
+  setSpectating: (id) => {
+    if (id !== get().spectatingId) sim.spectateSnap = true; // camera hard-cuts to the new subject
+    set({ spectatingId: id });
+  },
+  cycleSpectate: (dir) =>
+    set((s) => {
+      if (!s.match) return {};
+      const standings = computeStandings(s.match.payload.players, s.states, s.gone, s.finishedIds, s.finishMsById);
+      if (!standings.length) return {};
+      const i = standings.findIndex((r) => r.id === s.spectatingId);
+      const next = standings[(i + dir + standings.length) % standings.length].id;
+      if (next !== s.spectatingId) sim.spectateSnap = true;
+      return { spectatingId: next };
+    }),
+  toggleLeaderboard: () => set((s) => ({ leaderboardOpen: !s.leaderboardOpen })),
   onMatchEnd: (p) => {
     stopSim();
     set({ result: p, quiz: null, cards: null });
@@ -689,6 +749,9 @@ export const useStore = create<GameState>((set, get) => ({
       finishedIds: [],
       finishMsById: {},
       spectator: false,
+      isSpectator: false,
+      spectatingId: null,
+      leaderboardOpen: true,
       fx: null,
       shieldUntil: null,
       states: {},

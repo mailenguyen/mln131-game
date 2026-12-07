@@ -35,6 +35,8 @@ await step('host creates a room, guest joins, match starts', async () => {
   await host.locator('input[placeholder="Nhập biệt danh…"]').fill('Chủ Phòng');
   await host.getByRole('button', { name: /Tạo Phòng/ }).click();
   await host.waitForSelector('text=Người chơi trong phòng', { timeout: 10000 });
+  await host.getByRole('button', { name: /Chủ phòng tham gia đua/ }).click(); // Request #14: the creator spectates by default — this probe needs a racing host
+  await host.waitForSelector('button[aria-pressed="true"]', { timeout: 5000 });
   code = (await host.locator('.tracking-\\[0\\.3em\\]').first().innerText()).trim();
   console.log('   room code:', code);
   await guest.locator('input[placeholder="Nhập biệt danh…"]').fill('Khách');
@@ -413,8 +415,11 @@ await step('Mù Đường: 10 near-opaque splatters over the sightline for 4 s, 
 });
 
 await step('1st place is never wasted: with the guest 12 m BEHIND, the rocket rear-locks and stuns the pursuer', async () => {
-  await place(host, 820, 0); // monotonic: the mud step left the host at 800
-  await place(guest, 808, 1);
+  // monotonic (the server rejects backward packets): never place the host behind where the server already has it
+  const hostAt = await host.evaluate(() => { const st = window.__duckStore.getState(); const me = st.states[st.myId]; return me ? me.progress * window.__duckSim.trackLength : 800; });
+  const hostZ = Math.max(820, Math.ceil(hostAt) + 3);
+  await place(host, hostZ, 0);
+  await place(guest, hostZ - 12, 1);
   await host.bringToFront();
   const guestHit = guest.evaluate(() => new Promise((res) => {
     const t0 = performance.now();
@@ -585,7 +590,10 @@ await step('#10 portals: 2 s telegraph (magic circle + beams + runes) → 8 s vo
   await host.screenshot({ path: `${SHOT}/88-portal-active.png` });
   if (!telegraph) throw new Error('telegraph (magic circle) never appeared near the portal site');
   if (!gate) throw new Error('vortex gate never appeared near the portal site');
-  // the actual teleport: force one through the server (same code path as a duck swimming into the gate)
+  // the actual teleport: force one through the server (same code path as a duck swimming into the gate).
+  // Unpin first: the 100 ms pin timer would otherwise snap the duck back to the gate and hide the warp.
+  await host.evaluate(() => { window.__pin.z = null; });
+  await host.waitForTimeout(150);
   const before = await host.evaluate(() => ({ progress: window.__duckSim.progress, x: window.__duckSim.x }));
   const tp = await host.evaluate(() => new Promise((res) => window.__duckSocket.emit('test:portal', {}, res)));
   if (!tp?.ok) throw new Error('test:portal rejected: ' + JSON.stringify(tp));

@@ -51,7 +51,7 @@ export function Podium() {
       </div>
 
       <div className="scroll-thin w-full shrink-0 overflow-y-auto bg-slate-900/85 p-4 ring-1 ring-white/10 backdrop-blur-md sm:p-5 md:w-[400px]">
-        <div className="text-xs uppercase tracking-widest text-white/50">{result.reason === 'finish' ? 'Tất cả vịt đã về đích!' : 'Hết giờ!'}</div>
+        <div className="text-xs uppercase tracking-widest text-white/50">{result.reason === 'finish' ? 'Tất cả vịt đã về đích!' : result.reason === 'forceEnd' ? 'Chủ phòng đã kết thúc trận đấu sớm' : 'Hết giờ!'}</div>
         <h2 className="font-display text-3xl font-extrabold">Bảng xếp hạng</h2>
 
         {me && (

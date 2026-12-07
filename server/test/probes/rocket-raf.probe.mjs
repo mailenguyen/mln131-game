@@ -50,6 +50,8 @@ await step('host creates a room, guest joins, match starts, both pages pinned (h
   await host.locator('input[placeholder="Nhập biệt danh…"]').fill('Chủ Phòng');
   await host.getByRole('button', { name: /Tạo Phòng/ }).click();
   await host.waitForSelector('text=Người chơi trong phòng', { timeout: 10000 });
+  await host.getByRole('button', { name: /Chủ phòng tham gia đua/ }).click(); // Request #14: the creator spectates by default — this probe needs a racing host
+  await host.waitForSelector('button[aria-pressed="true"]', { timeout: 5000 });
   const code = (await host.locator('.tracking-\\[0\\.3em\\]').first().innerText()).trim();
   await guest.locator('input[placeholder="Nhập biệt danh…"]').fill('Khách');
   await guest.getByRole('button', { name: 'Xanh dương' }).click();

@@ -31,6 +31,8 @@ await page.goto(`${BASE}/?debug=1`);
 await page.locator('input[placeholder="Nhập biệt danh…"]').fill('Chủ Phòng');
 await page.getByRole('button', { name: /Tạo Phòng/ }).click();
 await page.waitForSelector('text=Người chơi trong phòng');
+await page.getByRole('button', { name: /Chủ phòng tham gia đua/ }).click(); // Request #14: the creator spectates by default — this probe needs a racing host
+await page.waitForSelector('button[aria-pressed="true"]', { timeout: 5000 });
 for (let i = 0; i < 2; i++) { await page.getByRole('button', { name: /Thêm Bot/ }).click(); await page.waitForTimeout(500); }
 await page.getByRole('button', { name: /Bắt Đầu/ }).click();
 await page.waitForSelector('canvas', { timeout: 20000 });

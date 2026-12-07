@@ -95,6 +95,14 @@ export const sim = {
   flashWarpAt: 0,
   /** Request #12 diagnostics: ms the one-off scene shader pre-compile took at load (0 = not run yet) */
   shadersCompiledMs: 0,
+  /**
+   * Request #14 — admin spectator: there is no local duck. `sim.x / z / progress / speed` are then the
+   * CAMERA ANCHOR that trails the spectated racer (store.spectatingId), so the chase camera, the active-window
+   * culling (inWindow), biomes, weather, portals and obstacles all centre on whichever duck is being watched.
+   */
+  spectator: false,
+  /** next spectator frame snaps the anchor onto the new target (hard camera cut instead of a cross-river swoop) */
+  spectateSnap: false,
   /** This duck crossed the finish line: place is locked, it coasts, no hazards/quiz/cards/state reports */
   finished: false,
   finishPlace: 0,
@@ -211,8 +219,19 @@ export function resetSim(
   sim.flashWhiteAt = 0;
   sim.flashWarpAt = 0;
   sim.finished = false;
+  sim.spectator = false;
+  sim.spectateSnap = false;
   sim.finishPlace = 0;
   sim.finishMs = 0;
+}
+
+/**
+ * Request #14: spectator session for a match this client has no duck in. Same reset (seed → layout, clock),
+ * but `sim.spectator` makes the frame loop follow `store.spectatingId` instead of integrating a local duck.
+ */
+export function startSpectatorSim(halfWidth: number, trackLength: number, seed: number, countdownEndsAt: number) {
+  resetSim({ id: '', nickname: '', colorId: '', color: '#fff', accessory: 'none', isBot: false, lane: 0, x0: 0 }, halfWidth, trackLength, seed, { countdownEndsAt });
+  sim.spectator = true;
 }
 
 export function stopSim() {

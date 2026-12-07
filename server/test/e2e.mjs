@@ -87,6 +87,9 @@ async function main() {
   const code = created.data.room.code;
   check('default bank has 5 questions', created.data.questions?.length === 5);
   check('host flagged isHost', created.data.room.players[0].isHost === true);
+  check('#14 room creator is a spectator by default (isSpectator — no duck unless opted in)', created.data.room.players[0].isSpectator === true);
+  const hostRaces = await emitAck(host, 'room:setSpectating', { spectate: false });
+  check('#14 host opts in to race via room:setSpectating', hostRaces.ok && hostRaces.data === false);
 
   const badJoin = await emitAck(guest, 'room:join', { code: '0000', profile: PROFILE('Khách', 'blue') });
   check('join unknown room fails', badJoin.ok === false, badJoin.error);
@@ -515,6 +518,7 @@ async function main() {
 async function timeoutMode() {
   const host = await connect('host');
   const created = await emitAck(host, 'room:create', PROFILE('Chủ Phòng', 'yellow'));
+  await emitAck(host, 'room:setSpectating', { spectate: false }); // Request #14: the creator spectates by default — this scenario needs the host racing
   await emitAck(host, 'room:addBot');
   const endP = waitFor(host, 'match:end', 20000);
   await emitAck(host, 'room:start');
@@ -532,7 +536,89 @@ async function timeoutMode() {
   host.io.engine.close();
 }
 
-(process.argv.includes('--timeout-mode') ? timeoutMode() : process.argv.includes('--combat-mode') ? combatMode() : main())
+/**
+ * Request #14 — host / admin spectator mode + "Kết thúc sớm": the creator watches without a duck (no lane, no
+ * snapshot entry, no quiz, input ignored), receives start / snapshots / end like everyone, is not waited for at
+ * the finish; force-end is host-only and ranks finished racers by finish time first, then the rest by distance.
+ */
+async function spectatorMode() {
+  const host = await connect('host');
+  const guest = await connect('guest');
+  const created = await emitAck(host, 'room:create', PROFILE('Giáo Viên', 'yellow'));
+  const code = created.data.room.code;
+  const hostId = created.data.playerId;
+  check('#14 creator is a spectator by default (lobby lists it flagged, maxPlayers still 30 racers)', created.ok && created.data.room.players[0].isSpectator === true && created.data.room.maxPlayers === 30);
+  await emitAck(host, 'room:addBot');
+  await emitAck(host, 'room:addBot');
+  const joined = await emitAck(guest, 'room:join', { code, profile: PROFILE('Học Sinh', 'blue') });
+  const guestId = joined.data.playerId;
+  check('#14 joiners race (isSpectator false), spectators are listed separately from the racer count', joined.ok && joined.data.room.players.find((p) => p.id === guestId).isSpectator === false && joined.data.room.players.filter((p) => !p.isSpectator).length === 3);
+  const selfToggle = await emitAck(guest, 'room:setSpectating', { spectate: false });
+  check('#14 room:setSpectating only changes the caller (guest stays a racer)', selfToggle.ok && selfToggle.data === false);
+  const badToggle = await emitAck(host, 'room:setSpectating', { spectate: 'yes' });
+  check('#14 room:setSpectating rejects a non-boolean', badToggle.ok === false, badToggle.error);
+
+  const startP = waitFor(host, 'match:start', 5000);
+  const guestStartP = waitFor(guest, 'match:start', 5000);
+  const started = await emitAck(host, 'room:start');
+  const ms = await startP;
+  await guestStartP;
+  check('#14 match starts with 3 racers (2 bots + guest): the spectator host is not in players, gets no lane and no resume spot', started.ok && ms.players.length === 3 && !ms.players.some((p) => p.id === hostId) && ms.resume === undefined && new Set(ms.players.map((p) => p.x0)).size === 3);
+  const snap = await waitFor(host, 'players:states', 5000);
+  check('#14 the spectator receives players:states for every racer and has no state of its own', Object.keys(snap.states).length === 3 && !!snap.states[guestId] && snap.states[hostId] === undefined);
+
+  const quizSpy = spy(host, 'quiz:question');
+  const guestQuiz = await waitFor(guest, 'quiz:question', 20000);
+  await sleep(1200);
+  check('#14 racers get quiz:question, the spectator never does', typeof guestQuiz.question === 'string' && quizSpy.got.length === 0, `${quizSpy.got.length} popups on the spectator`);
+  quizSpy.stop();
+
+  host.emit('player:state', { x: 0, progress: 0.9, speed: 30 });
+  host.emit('quiz:answer', { questionId: guestQuiz.questionId, index: 0 });
+  const fire = await emitAck(host, 'combat:fire', { kind: 'rocket' });
+  await sleep(400);
+  const after = (await waitFor(host, 'players:states', 5000)).states;
+  check('#14 spectator input is ignored server-side (no progress tracked, no state entry, cannot fire)', after[hostId] === undefined && Object.keys(after).length === 3 && fire.ok === false, fire.error);
+
+  guest.emit('player:state', { x: 0, progress: 0.42, speed: 10 });
+  const finP = waitFor(host, 'player:finished', 5000);
+  await emitAck(host, 'test:finishBot');
+  const fin = await finP;
+  check('#14 a bot crosses the line (place #1) — the finish count never waits for the spectator', fin.place === 1 && fin.remaining === 2);
+
+  const endSpyH = spy(host, 'match:end');
+  const endSpyG = spy(guest, 'match:end');
+  const denied = await emitAck(guest, 'match:forceEnd');
+  await sleep(400);
+  check('#14 a non-host cannot force-end the match (no match:end for anyone)', denied.ok === false && endSpyH.got.length === 0 && endSpyG.got.length === 0, denied.error);
+  const forced = await emitAck(host, 'match:forceEnd');
+  await sleep(200);
+  const endH = endSpyH.got[0];
+  const endG = endSpyG.got[0];
+  check('#14 the host force-ends: spectator AND racer receive match:end with reason forceEnd', forced.ok && endH?.reason === 'forceEnd' && endG?.reason === 'forceEnd' && endH.rankings.length === 3, `${endH?.reason} / ${endG?.reason}`);
+  const r = endH.rankings;
+  const finishedFirst = r.filter((x) => x.finished);
+  const rest = r.filter((x) => !x.finished);
+  const guestE = r.find((x) => x.id === guestId);
+  check('#14 forced-end podium = race order: finished racers first (finishMs), then everyone else by progress desc (guest 0.42 above the other bot), spectator absent, winner = the finisher',
+    finishedFirst.length === 1 && finishedFirst[0].place === 1 && rest.length === 2 && rest[0].id === guestId && guestE.progress === 0.42 && rest[0].progress >= rest[1].progress && r.every((x, i) => x.place === i + 1) && !r.some((x) => x.id === hostId) && endH.winnerId === finishedFirst[0].id,
+    r.map((x) => `${x.place}.${x.nickname}:${x.finished ? 'F' + x.finishMs : x.progress}`).join(' '));
+  const again = await emitAck(host, 'match:forceEnd');
+  check('#14 force-end is rejected once no match is running', again.ok === false, again.error);
+  const toLobby = await emitAck(host, 'room:lobby');
+  const lobbyP = waitFor(guest, 'room:update', 5000, (p) => p.room.status === 'lobby');
+  check('#14 host returns everyone to the lobby after a forced end', toLobby.ok && (await lobbyP).room.status === 'lobby');
+  const midRaceToggleP = waitFor(guest, 'match:start', 5000);
+  await emitAck(host, 'room:start');
+  await midRaceToggleP;
+  const midRace = await emitAck(guest, 'room:setSpectating', { spectate: true });
+  check('#14 nobody can switch spectator/racer once the match has started', midRace.ok === false, midRace.error);
+  host.io.engine.close();
+  guest.io.engine.close();
+  await sleep(200);
+}
+
+(process.argv.includes('--timeout-mode') ? timeoutMode() : process.argv.includes('--combat-mode') ? combatMode() : main().then(spectatorMode))
   .catch((e) => {
     console.error('💥 test crashed:', e);
     process.exitCode = 1;
@@ -556,6 +642,7 @@ async function combatMode() {
   const host = await connect('host');
   const guest = await connect('guest');
   const created = await emitAck(host, 'room:create', PROFILE('Chủ Phòng', 'yellow'));
+  await emitAck(host, 'room:setSpectating', { spectate: false }); // Request #14: the creator spectates by default — this scenario needs the host racing
   const code = created.data.room.code;
   const hostId = created.data.playerId;
   const joined = await emitAck(guest, 'room:join', { code, profile: PROFILE('Khách', 'blue') });

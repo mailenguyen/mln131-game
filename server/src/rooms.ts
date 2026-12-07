@@ -205,6 +205,8 @@ export interface Player {
   color: string;
   accessory: AccessoryId;
   isBot: boolean;
+  /** Request #14: watches the match without a duck — no lane, no progress, no quiz / cards / combat / ranking */
+  isSpectator: boolean;
   socketId: string | null;
   connected: boolean;
   removedAt: number | null;
@@ -281,7 +283,7 @@ export interface MatchState {
   projectileSeq: number;
 }
 
-type PlayerBase = Pick<Player, 'id' | 'nickname' | 'colorId' | 'color' | 'accessory' | 'isBot' | 'socketId' | 'connected' | 'removedAt'>;
+type PlayerBase = Pick<Player, 'id' | 'nickname' | 'colorId' | 'color' | 'accessory' | 'isBot' | 'isSpectator' | 'socketId' | 'connected' | 'removedAt'>;
 
 export class Room {
   status: RoomStatus = 'lobby';
@@ -315,6 +317,13 @@ export class Room {
   /** Players that take part in the lobby / next match (bots + connected humans) */
   get activePlayers(): Player[] {
     return [...this.players.values()].filter((p) => p.isBot || p.connected);
+  }
+  /** Request #14: the ducks that actually race — spectators are not counted against MAX_PLAYERS, get no lane, never finish */
+  get racers(): Player[] {
+    return this.activePlayers.filter((p) => !p.isSpectator);
+  }
+  get spectators(): Player[] {
+    return this.activePlayers.filter((p) => p.isSpectator);
   }
 
   private makePlayer(base: PlayerBase): Player {
@@ -359,6 +368,7 @@ export class Room {
       accessory: p.accessory,
       isBot: p.isBot,
       isHost: p.id === this.hostId,
+      isSpectator: p.isSpectator,
     };
   }
 
@@ -376,7 +386,7 @@ export class Room {
   }
 
   // ------------------------------------------------------------- membership
-  addHuman(socketId: string, profile: ProfilePayload): Player {
+  addHuman(socketId: string, profile: ProfilePayload, spectator = false): Player {
     const p = this.makePlayer({
       id: `p_${randomId()}`,
       nickname: profile.nickname,
@@ -384,6 +394,8 @@ export class Room {
       color: profile.color,
       accessory: profile.accessory,
       isBot: false,
+      // Request #14: whoever CREATES a room is the host / admin and watches by default; joiners race
+      isSpectator: spectator,
       socketId,
       connected: true,
       removedAt: null,
@@ -395,7 +407,7 @@ export class Room {
 
   addBot(): Player | null {
     const active = this.activePlayers;
-    if (active.length >= MAX_PLAYERS) return null;
+    if (this.racers.length >= MAX_PLAYERS) return null; // Request #14: the 30-duck cap counts racers only
     const usedNames = new Set(active.map((p) => p.nickname));
     const nickname = BOT_NAMES.find((n) => !usedNames.has(n)) ?? `Vịt Bot ${active.length + 1}`;
     const usedColors = new Set(active.map((p) => p.colorId));
@@ -407,6 +419,7 @@ export class Room {
       color: color.hex,
       accessory: pick(ACCESSORIES).id,
       isBot: true,
+      isSpectator: false,
       socketId: null,
       connected: true,
       removedAt: null,
@@ -519,6 +532,32 @@ export class Room {
     this.hostId = candidates[0].id;
   }
 
+  /**
+   * Request #14: a lobby member switches between watching (no duck) and racing. Lobby only — once the
+   * match has started the racer list is frozen. Anyone may toggle THEMSELVES; the UI offers it to the host.
+   */
+  setSpectating(playerId: string, spectate: boolean): { ok: boolean; error?: string; isSpectator: boolean } {
+    const p = this.players.get(playerId);
+    if (!p || p.isBot) return { ok: false, error: 'Không tìm thấy người chơi.', isSpectator: false };
+    if (this.status !== 'lobby') return { ok: false, error: 'Không thể đổi khi trận đấu đang diễn ra.', isSpectator: p.isSpectator };
+    p.isSpectator = spectate;
+    this.broadcastRoom();
+    return { ok: true, isSpectator: p.isSpectator };
+  }
+
+  /**
+   * Request #14 — "Kết thúc sớm": the room host ends an active match at once. Final rankings follow the
+   * exact race order (shared `compareRankings`): everyone who crossed the line first by finish time, then
+   * every other racer (disconnected ones included) by distance covered. Racers + spectators all receive
+   * `match:end` (reason `forceEnd`) and land on the podium together.
+   */
+  forceEnd(playerId: string): { ok: boolean; error?: string } {
+    if (this.status !== 'racing' || !this.match) return { ok: false, error: 'Không có trận đấu đang diễn ra.' };
+    if (playerId !== this.hostId) return { ok: false, error: 'Chỉ chủ phòng mới có thể kết thúc trận đấu sớm.' };
+    this.endMatch('forceEnd');
+    return { ok: true };
+  }
+
   // ------------------------------------------------------------------ public
   publicState(): RoomState {
     return {
@@ -560,12 +599,13 @@ export class Room {
   // ------------------------------------------------------------------- match
   startMatch(): { ok: true; payload: MatchStartPayload } | { ok: false; error: string } {
     if (this.status === 'racing') return { ok: false, error: 'Trận đấu đã bắt đầu rồi.' };
-    const players = this.activePlayers;
+    // Request #14: only racers get a duck; spectators (host / admin) watch from the match room
+    const players = this.racers;
     if (players.length < MIN_PLAYERS) {
-      return { ok: false, error: `Cần ít nhất ${MIN_PLAYERS} người chơi — thêm Bot nếu chơi một mình.` };
+      return { ok: false, error: `Cần ít nhất ${MIN_PLAYERS} vịt đua — thêm Bot hoặc bật "Chủ phòng tham gia đua".` };
     }
     if (players.length > MAX_PLAYERS) {
-      return { ok: false, error: `Tối đa ${MAX_PLAYERS} người chơi mỗi phòng.` };
+      return { ok: false, error: `Tối đa ${MAX_PLAYERS} vịt đua mỗi phòng.` };
     }
 
     const now = Date.now();
@@ -635,7 +675,8 @@ export class Room {
     };
     this.status = 'racing';
 
-    for (const p of players) if (!p.isBot && p.socketId) this.io.in(p.socketId).socketsJoin(this.matchRoom);
+    // every connected human — racers AND spectators — listens to the match (start, snapshots, events, end)
+    for (const p of this.activePlayers) if (!p.isBot && p.socketId) this.io.in(p.socketId).socketsJoin(this.matchRoom);
 
     const payload: MatchStartPayload = {
       matchId,
@@ -661,7 +702,9 @@ export class Room {
   /** Sent to a player who reconnects in the middle of a match */
   resumePayload(p: Player): MatchStartPayload | null {
     const m = this.match;
-    if (!m || this.status !== 'racing' || !m.participants.has(p.id)) return null;
+    if (!m || this.status !== 'racing') return null;
+    const isRacer = m.participants.has(p.id);
+    if (!isRacer && !p.isSpectator) return null; // Request #14: a spectator re-joins the match room too (no resume spot)
     return {
       matchId: m.id,
       serverNow: Date.now(),
@@ -675,7 +718,8 @@ export class Room {
         .map((id) => this.players.get(id))
         .filter((x): x is Player => !!x)
         .map((x) => this.toMatchPlayer(x)),
-      resume: { x: p.x, progress: p.progress },
+      // only a racer resumes at its spot; the client of a spectator derives "no duck for me" from the player list
+      resume: isRacer ? { x: p.x, progress: p.progress } : undefined,
     };
   }
 
@@ -1538,9 +1582,13 @@ export class Room {
         p.bot.willBeCorrect = Math.random() < p.bot.accuracy;
       }
     }
-    // finished humans are excluded via the client (it ignores quiz:question once finished);
-    // per-player delivery would need socket rooms, which this simple relay doesn't use.
-    this.io.to(this.matchRoom).emit('quiz:question', this.currentQuizPayload(now));
+    // Request #14: delivered to the racers' sockets only — spectators in the match room never see a popup
+    // (finished humans are still excluded via the client, which ignores quiz:question once finished)
+    const payload = this.currentQuizPayload(now);
+    for (const id of m.participants) {
+      const p = this.players.get(id);
+      if (p && !p.isBot && p.socketId && p.connected && !p.isSpectator) this.io.to(p.socketId).emit('quiz:question', payload);
+    }
   }
 
   private endQuiz(now: number) {
@@ -1880,6 +1928,8 @@ export class Room {
         shield,
         weapon: p.weapon,
         slow: p.slowUntil > now ? { rem: p.slowUntil - now, mult: p.slowMult } : null,
+        // Request #14: a disconnected human keeps its last spot; spectators use the flag to move on
+        ...(p.isBot || p.connected ? {} : { offline: true }),
       };
     }
     const payload: SnapshotPayload = { t: now, states };

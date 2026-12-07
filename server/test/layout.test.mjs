@@ -13,6 +13,10 @@ import {
 import { obstacleX, obstacleVX } from '../../shared/types.ts';
 import { portalSites, portalPhaseAt, portalCatches, portalOutcome, applyPortalOutcome, portalToast } from '../../shared/portals.ts';
 
+import { readFileSync as __readFileSync } from 'node:fs';
+/** Read a workspace source file (used by the source-scan checks). */
+const read = (rel) => __readFileSync(new URL(rel, import.meta.url), 'utf8');
+
 const results = [];
 const check = (name, cond, extra = '') => {
   results.push({ name, ok: !!cond });
@@ -572,7 +576,8 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
     /import \{ compareRankings \} from '\.\.\/\.\.\/shared\/ranking';/.test(rooms) && /list\.sort\(\(a, b\) => compareRankings\(a, b, finishOrder\.get\(a\.id\) \?\? 0, finishOrder\.get\(b\.id\) \?\? 0\)\);/.test(rooms)
     && /finishOrder\.set\(p\.id, p\.place\);/.test(rooms) && /finishMs: p\.finishMs,/.test(rooms) && !/return b\.correct - a\.correct/.test(rooms));
   check('#12 client: live "Hạng X/Y" standings use the SAME comparator via finishMsById (store records every finish time)',
-    /import \{ compareRankings \} from '@shared\/ranking';/.test(hud) && /finishMs: finishMsById\[a\.id\] \?\? 0/.test(hud) && /finishMsById: \{ \.\.\.s\.finishMsById, \[p\.playerId\]: p\.finishMs \}/.test(store) && /finishedIds\.indexOf\(a\.id\),\s*finishedIds\.indexOf\(b\.id\),/.test(hud));
+    // (#14: the comparator moved into client/src/lib/standings.ts, shared by the HUD track / rank pill / leaderboard / spectator target)
+    (() => { const standingsSrc = read('../../client/src/lib/standings.ts'); return     /import \{ compareRankings \} from '@shared\/ranking';/.test(standingsSrc) && /finishMs: finishMsById\[p\.id\] \?\? 0/.test(standingsSrc) && /const finishMsById = \{ \.\.\.s\.finishMsById, \[p\.playerId\]: p\.finishMs \};\s*if \(p\.playerId !== s\.myId\) \{/.test(store) && /finishedIds\.indexOf\(a\.id\),\s*finishedIds\.indexOf\(b\.id\)/.test(standingsSrc) && /computeStandings\(payload\.players, states, gone, finishedIds, finishMsById\)/.test(hud); })());
 
   // ---- FX budget: hard caps ----
   check('#12 caps: ≤ 36 live particles scene-wide, 6–8 per burst, pools of 4 rockets / 4 shockwave rings, ≤ 25 weather particles, ≤ 4 meteors, 80 ms sfx cooldown',
@@ -635,6 +640,52 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
     /private noiseBuf: AudioBuffer \| null = null;/.test(sfx) && (sfx.match(/createBuffer\(/g) ?? []).length === 1 && /function makeNoiseBuffer\(ctx: AudioContext\): AudioBuffer/.test(sfx) && /this\.noiseBuf = makeNoiseBuffer\(this\.ctx\);/.test(sfx)
     && (fireBody.match(/this\.tone\(/g) ?? []).length <= 2 && (fireBody.match(/this\.noise\(/g) ?? []).length === 1 && /src\.start\(t0, offset, dur\);/.test(sfx) && (sfx.match(/onended = \(\) =>/g) ?? []).length === 2
     && (sfx.slice(sfx.indexOf('  rocketBlast() {'), sfx.indexOf('  bump(')).match(/this\.tone\(|this\.sub\(/g) ?? []).length <= 1);
+}
+
+// ---- Request #14: host / admin spectator mode, clickable live leaderboard, "Kết thúc sớm" ----
+{
+  const { readFileSync } = await import('node:fs');
+  const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+  const types = read('../../shared/types.ts');
+  const rooms = read('../src/rooms.ts');
+  const handlers = read('../src/handlers.ts');
+  const store = read('../../client/src/store.ts');
+  const simTs = read('../../client/src/sim.ts');
+  const simTsx = read('../../client/src/three/Sim.tsx');
+  const river = read('../../client/src/three/RiverScene.tsx');
+  const hud = read('../../client/src/components/HUD.tsx');
+  const lobby = read('../../client/src/components/Lobby.tsx');
+  const standings = read('../../client/src/lib/standings.ts');
+  const socketTs = read('../../client/src/socket.ts');
+  check('#14 protocol: PlayerInfo.isSpectator + PlayerState.offline in shared types, MatchEndReason gains forceEnd',
+    /isSpectator: boolean;/.test(types) && /offline\?: boolean;/.test(types) && /'finish' \| 'timeout' \| 'forceEnd'/.test(types));
+  check('#14 server: the room creator is a spectator (room:create → addHuman(…, true)); racers = activePlayers minus spectators → lanes / participants / MIN & MAX / addBot cap; spectators still join the match room so they get start, snapshots and end',
+    /room\.addHuman\(socket\.id, p, true\)/.test(handlers) && /get racers\(\): Player\[\] \{\s*return this\.activePlayers\.filter\(\(p\) => !p\.isSpectator\);/.test(rooms) && /const players = this\.racers;/.test(rooms)
+    && /if \(this\.racers\.length >= MAX_PLAYERS\) return null;/.test(rooms) && /participants: new Set\(players\.map\(\(p\) => p\.id\)\),/.test(rooms) && /for \(const p of this\.activePlayers\) if \(!p\.isBot && p\.socketId\) this\.io\.in\(p\.socketId\)\.socketsJoin\(this\.matchRoom\);/.test(rooms) && /isSpectator: p\.isSpectator,/.test(rooms));
+  check('#14 server: quiz:question goes to racer sockets only (spectators never), snapshots flag disconnected humans (offline), a spectator resumes into the match room without a spot and without a quiz popup',
+    /p\.connected && !p\.isSpectator\) this\.io\.to\(p\.socketId\)\.emit\('quiz:question', payload\);/.test(rooms) && /\.\.\.\(p\.isBot \|\| p\.connected \? \{\} : \{ offline: true \}\),/.test(rooms)
+    && /if \(!isRacer && !p\.isSpectator\) return null;/.test(rooms) && /resume: isRacer \? \{ x: p\.x, progress: p\.progress \} : undefined,/.test(rooms) && /if \(quiz && !player\.isSpectator\) socket\.emit\('quiz:question', quiz\);/.test(handlers));
+  check('#14 server: match:forceEnd is host-only + racing-only and ends with reason forceEnd through the shared race-order rankings; room:setSpectating is lobby-only and per-player',
+    /if \(playerId !== this\.hostId\) return \{ ok: false, error: 'Chỉ chủ phòng mới có thể kết thúc trận đấu sớm\.' \};\s*this\.endMatch\('forceEnd'\);/.test(rooms) && /if \(this\.status !== 'racing' \|\| !this\.match\) return \{ ok: false, error: 'Không có trận đấu đang diễn ra\.' \};/.test(rooms)
+    && /socket\.on\('match:forceEnd', \(cb: unknown\) => \{[\s\S]*room\.forceEnd\(p\.id\)/.test(handlers) && /if \(this\.status !== 'lobby'\) return \{ ok: false, error: 'Không thể đổi khi trận đấu đang diễn ra\.'/.test(rooms) && /socket\.on\('room:setSpectating', \(payload: unknown, cb: unknown\) => \{[\s\S]*room\.setSpectating\(p\.id, spectate\)/.test(handlers)
+    && /compareRankings\(a, b, finishOrder\.get\(a\.id\) \?\? 0, finishOrder\.get\(b\.id\) \?\? 0\)/.test(rooms));
+  check('#14 client store: setMatch enters spectator mode when this player has no duck (startSpectatorSim + leader target), snapshots / player:left move off an offline or gone target, every finisher is recorded (not only me), cycle / click / toggle actions exist',
+    /startSpectatorSim\(payload\.halfWidth, payload\.trackLength, payload\.seed, countdownEndsAt\);/.test(store) && /isSpectator: !me,\s*spectatingId: me \? null : pickSpectateTarget\(payload\.players, \{\}, \[\], \[\], \{\}\),/.test(store)
+    && /states\[s\.spectatingId\]\?\.offline/.test(store) && /if \(s\.isSpectator && s\.spectatingId === id && s\.match\) \{\s*return \{ gone, spectatingId: pickSpectateTarget\(/.test(store)
+    && /const finishedIds = \[\.\.\.new Set\(\[\.\.\.s\.finishedIds, p\.playerId\]\)\];\s*const finishMsById = \{ \.\.\.s\.finishMsById, \[p\.playerId\]: p\.finishMs \};\s*if \(p\.playerId !== s\.myId\) \{/.test(store)
+    && /setSpectating: \(id\) => \{[\s\S]*sim\.spectateSnap = true;/.test(store) && /cycleSpectate: \(dir\) =>/.test(store) && /toggleLeaderboard: \(\) =>/.test(store));
+  check('#14 client frame loop: sim.spectator → spectatorFrame drives sim.x/z/progress/speed from the watched duck (culling, biomes, weather and camera all read sim), snaps on a switch or > 12 m gap, never setState inside useFrame; RiverScene renders no LocalDuck and every racer as a RemoteDuck for a spectator',
+    /spectator: false,/.test(simTs) && /sim\.spectator = true;/.test(simTs) && /if \(sim\.spectator\) \{\s*spectatorFrame\(s, dt, now\);\s*return;\s*\}/.test(simTsx)
+    && /const k = sim\.spectateSnap \|\| Math\.abs\(tz - sim\.z\) > 12 \? 1 : 1 - Math\.exp\(-dt \* 12\);/.test(simTsx) && /sim\.z = -sim\.progress \* L;/.test(simTsx) && /setTimeout\(\(\) => useStore\.getState\(\)\.setSpectating\(next\), 0\);/.test(simTsx) && !/setState\(/.test(simTsx)
+    && /\{me && <LocalDuck player=\{me\} \/>\}/.test(river) && /\.filter\(\(p\) => \(me \? p\.id !== myId : true\) && !gone\.includes\(p\.id\)\)/.test(river) && /if \(!me && !isSpectator\) return null;/.test(river));
+  check('#14 HUD: live leaderboard (collapsible, click-to-spectate, rank · colour · name · shield/stun/slow/weapon icons · % or "Đã về đích"), "Đang theo dõi … Hạng #N" banner with ◀ Trước / Tiếp ▶, host-only 2-step "Kết thúc sớm" (3 s), player-only overlays hidden for the spectator; one shared race-order standings helper feeds HUD + store',
+    /function Leaderboard\(/.test(hud) && /function SpectatorBar\(/.test(hud) && /function ForceEndButton\(/.test(hud) && /Đang theo dõi:/.test(hud) && /◀ Trước/.test(hud) && /Tiếp ▶/.test(hud) && /Xác nhận kết thúc\?/.test(hud) && /setTimeout\(\(\) => setArmed\(false\), 3000\);/.test(hud)
+    && /\{isHost && racing && !result && <ForceEndButton \/>\}/.test(hud) && /\{isSpectator && !result && \([\s\S]*<Leaderboard [\s\S]*<SpectatorBar /.test(hud) && /Đã về đích/.test(hud) && /st\?\.weapon === 'rocket' \? <span title="Tên Lửa Nước">🚀/.test(hud)
+    && /\{!isSpectator && <CardPick \/>\}/.test(hud) && /\{!isSpectator && \([\s\S]*<StatusBadge badge=\{buffBadge/.test(hud) && /computeStandings\(payload\.players, states, gone, finishedIds, finishMsById\)/.test(hud)
+    && /export function computeStandings\(/.test(standings) && /export function pickSpectateTarget\(/.test(standings) && /compareRankings\(a, b, finishedIds\.indexOf\(a\.id\), finishedIds\.indexOf\(b\.id\)\)/.test(standings));
+  check('#14 lobby + api: host toggle "Chủ phòng tham gia đua" (TẮT = spectate by default → api.setSpectating), racer/spectator counts exclude spectators from the 30 cap and MIN_PLAYERS, 👁 Quan sát badge; socket api exposes setSpectating / forceEnd and drops quiz popups for a spectator',
+    /🦆 Chủ phòng tham gia đua/.test(lobby) && /api\.setSpectating\(!iAmSpectator\)/.test(lobby) && /const racers = players\.filter\(\(p\) => !p\.isSpectator\);\s*const total = racers\.length;/.test(lobby) && /👁 Quan sát/.test(lobby)
+    && /setSpectating: \(spectate: boolean\) => emitAck<boolean>\('room:setSpectating', \{ spectate \}\),/.test(socketTs) && /forceEnd: \(\) => emitAck\('match:forceEnd'\),/.test(socketTs) && /if \(S\(\)\.isSpectator\) return; \/\/ Request #14/.test(socketTs));
 }
 
 const failed = results.filter((r) => !r.ok).length;

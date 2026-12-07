@@ -73,7 +73,8 @@ export function registerHandlers(io: Server, manager: RoomManager, socket: Socke
     const p = sanitizeProfile(profile);
     if (!p) return fail(cb, 'Biệt danh không hợp lệ (1–16 ký tự).');
     const room = manager.create();
-    const player = room.addHuman(socket.id, p);
+    // Request #14: the creator is the host / admin → spectator by default (lobby toggle "Chủ phòng tham gia đua" opts in)
+    const player = room.addHuman(socket.id, p, true);
     // Only leave the previous room once the new one is guaranteed.
     if (data.roomCode) leave();
     attach(room, player.id);
@@ -118,11 +119,35 @@ export function registerHandlers(io: Server, manager: RoomManager, socket: Socke
       const resume: MatchStartPayload | null = room.resumePayload(player);
       if (resume) socket.emit('match:start', resume);
       const quiz: QuizQuestionPayload | null = room.currentQuizPayload();
-      if (quiz) socket.emit('quiz:question', quiz);
+      if (quiz && !player.isSpectator) socket.emit('quiz:question', quiz); // Request #14: spectators get no popups
     }
   });
 
   socket.on('room:leave', () => leave());
+
+  // Request #14: switch between watching (no duck) and racing — lobby only, for oneself
+  socket.on('room:setSpectating', (payload: unknown, cb: unknown) => {
+    if (!isCb(cb)) return;
+    const room = roomOf();
+    const p = playerOf();
+    if (!room || !p) return fail(cb, 'Không tìm thấy phòng.');
+    const spectate = (payload as { spectate?: unknown } | null)?.spectate;
+    if (typeof spectate !== 'boolean') return fail(cb, 'Tham số không hợp lệ.');
+    const res = room.setSpectating(p.id, spectate);
+    if (!res.ok) return fail(cb, res.error ?? 'Không thể đổi.');
+    ok(cb, res.isSpectator);
+  });
+
+  // Request #14 — "Kết thúc sớm": host only, racing only; everyone lands on the podium with race-order rankings
+  socket.on('match:forceEnd', (cb: unknown) => {
+    if (!isCb(cb)) return;
+    const room = roomOf();
+    const p = playerOf();
+    if (!room || !p) return fail(cb, 'Không tìm thấy phòng.');
+    const res = room.forceEnd(p.id);
+    if (!res.ok) return fail(cb, res.error ?? 'Không thể kết thúc trận đấu.');
+    ok(cb, true);
+  });
 
   socket.on('room:addBot', (cb: unknown) => {
     if (!isCb(cb)) return;
