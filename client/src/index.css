@@ -92,10 +92,7 @@ canvas {
     ),
     radial-gradient(ellipse at center, rgba(214, 158, 80, 0.08) 40%, rgba(214, 158, 80, 0.4) 100%);
   background-size: 220px 220px, 100% 100%;
-  animation: sand-drift 0.7s linear infinite;
+  /* Request #12: static veil (the moving streaks are the 3D weather particles) — no per-frame repaint of a
+     full-screen layer, no CSS filter / blend-mode animation while the gust is up */
   mix-blend-mode: normal;
-}
-@keyframes sand-drift {
-  from { background-position: 0 0, 0 0; }
-  to { background-position: 220px 40px, 0 0; }
 }

@@ -120,6 +120,7 @@ import {
 import { generateLayout, hashSeed, nearestGap, nextWave, queryObstacles, queryWhirlPulls, whirlPull } from '../../shared/obstacles';
 import { biomeIndexAtZ } from '../../shared/biomes';
 import { meteorHits, meteorSites, windAt, type MeteorSite } from '../../shared/hazards';
+import { compareRankings } from '../../shared/ranking';
 import { applyPortalOutcome, portalOutcome, portalPhaseAt, portalSites, type PortalSite } from '../../shared/portals';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -858,7 +859,7 @@ export class Room {
     p.cardOffer = null;
     const now = Date.now();
     this.applyCard(p, kind as EffectKind, pickId, now, false);
-    this.maybeCloseQuiz(now); // Request #12: the countdown starts as soon as the last human has chosen a card
+    this.maybeCloseQuiz(now); // Request #11b: the countdown starts as soon as the last human has chosen a card
     return true;
   }
 
@@ -1547,7 +1548,7 @@ export class Room {
     const quiz = m.quiz!;
     const nextQuizAt = now + QUIZ_EVERY_MS;
     // bots still "thinking" when the question closes answer right away with their planned result (the earlier
-    // close of Request #12 must not turn them into timeouts)
+    // close of Request #11b must not turn them into timeouts)
     for (const id of m.participants) {
       const p = this.players.get(id);
       if (!p || !p.isBot || p.finished || !p.bot || quiz.answered.has(id)) continue;
@@ -1612,7 +1613,7 @@ export class Room {
       this.io.to(p.socketId).emit('quiz:result', result);
     }
 
-    // Request #12: close as soon as every connected human has answered and picked a card (see maybeCloseQuiz).
+    // Request #11b: close as soon as every connected human has answered and picked a card (see maybeCloseQuiz).
     this.maybeCloseQuiz(now);
   }
 
@@ -1660,7 +1661,7 @@ export class Room {
   }
 
   /**
-   * Request #12 — the question closes (and the QUIZ_INTERVAL_MS countdown to the next one starts) as soon as
+   * Request #11b — the question closes (and the QUIZ_INTERVAL_MS countdown to the next one starts) as soon as
    * every CONNECTED human still racing has answered AND resolved the card offer (picked, auto-picked after
    * CARD_PICK_MS, or the server fallback) — i.e. right after the last card is chosen, never gated by a
    * buff/debuff duration. Disconnected humans and finished racers don't hold it open; the QUIZ_WINDOW_MS answer
@@ -1800,12 +1801,15 @@ export class Room {
     });
   }
 
+  /** Final standings — Request #12: pure race order via the shared `compareRankings` (quiz score is display-only). */
   private buildRankings(): RankingEntry[] {
     const m = this.match!;
     const list: RankingEntry[] = [];
+    const finishOrder = new Map<string, number>(); // id → crossing order (same-millisecond tie-break only)
     for (const id of m.participants) {
       const p = this.players.get(id);
       if (!p) continue;
+      finishOrder.set(p.id, p.place);
       list.push({
         id: p.id,
         nickname: p.nickname,
@@ -1823,12 +1827,7 @@ export class Room {
         finishMs: p.finishMs,
       });
     }
-    list.sort((a, b) => {
-      if (a.finished !== b.finished) return a.finished ? -1 : 1;
-      if (a.finished && b.finished) return a.place - b.place;
-      if (b.progress !== a.progress) return b.progress - a.progress;
-      return b.correct - a.correct;
-    });
+    list.sort((a, b) => compareRankings(a, b, finishOrder.get(a.id) ?? 0, finishOrder.get(b.id) ?? 0));
     list.forEach((e, i) => (e.place = i + 1));
     return list;
   }

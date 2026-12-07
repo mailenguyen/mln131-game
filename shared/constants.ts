@@ -5,7 +5,7 @@ export const MATCH_DURATION_MS = 300_000; // hard 5-minute limit
 export const COUNTDOWN_MS = 3_000; // 3-2-1 before racing starts
 export const QUIZ_INTERVAL_MS = 7_000; // every 7s of ACTIVE racing a question pops (Request #10)
 export const QUIZ_WINDOW_MS = 20_000; // 20s to answer (hard bound while someone is still reading)
-// Request #12: the question closes as soon as every connected human has picked a card → the countdown starts
+// Request #11b: the question closes as soon as every connected human has picked a card → the countdown starts
 // right after the last pick (was: 1.5 s after the last answer, whichever came first with the window above)
 export const QUIZ_FLASH_MS = 350; // green/red flash when the modal closes
 export const RECONNECT_GRACE_MS = 15_000;
@@ -68,8 +68,20 @@ export const MAX_DPR = 1.5;
  * Scenery, obstacles, portals, meteors, buoys and remote ducks outside it are neither updated nor drawn.
  */
 export const RENDER_WINDOW = { behind: 25, ahead: 130 } as const;
-/** Strict global cap on simultaneously alive burst particles (explosions, sonic spray, meteors, portals, splashes) */
-export const PARTICLE_CAP = 100;
+/**
+ * Strict global cap on simultaneously alive burst particles (explosions, sonic spray, meteors, portals, splashes).
+ * Request #12: 100 → 36 (every burst emits ≤ FX_BURST_PARTICLES, so four simultaneous explosions fit).
+ */
+export const PARTICLE_CAP = 36;
+/** Request #12: lightweight particles per explosion / burst (rocket, mine, meteor, sonic spray, egg, bump, portal) */
+export const FX_BURST_PARTICLES = 8;
+/** Request #12: pooled meshes — rockets in flight, rocket/mine shockwave rings, meteor kits, weather particles */
+export const FX_POOL_ROCKETS = 4;
+export const FX_POOL_RINGS = 4;
+export const METEOR_MAX_ACTIVE = 4; // ≤ 4 meteors live anywhere on the track at the same instant (server + render agree)
+export const WEATHER_PARTICLES = 25; // sand / snow / ember streaks around the duck, one pooled Points
+/** Request #12: per-sound cooldown so simultaneous mine / rocket / bump events never stack audio node creation */
+export const SFX_COOLDOWN_MS = 80;
 
 // ---- Network tick rates -----------------------------------------------------
 export const TICK_INTERVAL_MS = 50; // server simulation step
@@ -115,28 +127,28 @@ export const BUMP_FX_MS = 700;
 // ---- Explosive weapon FX (Request #10) — purely cosmetic tuning -----------------
 /** Tên Lửa Nước: bigger glowing warhead, twin-spiral water-jet trail, muzzle flash + camera kick */
 export const FX_ROCKET_WARHEAD_R = 0.42; // warhead radius (was a 0.22 capsule)
-export const FX_ROCKET_TRAIL_N = 44; // droplets per spiral (×2 spirals)
+export const FX_ROCKET_TRAIL_N = 16; // droplets per spiral (×2 spirals) — Request #12: 44 → 16 (buffer rewritten per frame)
 export const FX_ROCKET_TRAIL_LEN = 2.6; // metres of trail behind the rocket
 export const FX_ROCKET_MUZZLE_MS = 220;
 export const FX_ROCKET_KICK = 0.55; // camera kick amplitude (camera shake units)
-/** Tên Lửa Nước impact: expanding water shockwave dome + 25+ radial droplets + screen-edge flash */
-export const FX_ROCKET_BLAST_MS = 900;
-export const FX_ROCKET_BLAST_R = 5.2; // dome radius at the end of the blast
-export const FX_ROCKET_DROPLETS = 34; // high-velocity radial water / spark droplets
-export const FX_ROCKET_SHAKE = 1.6; // camera shake amplitude on the victim / nearby ducks
-export const FX_ROCKET_SHAKE_RADIUS = 16; // metres: everyone this close feels the blast
+/** Tên Lửa Nước impact (Request #12: one expanding shockwave ring + a handful of particles, no dome) */
+export const FX_ROCKET_BLAST_MS = 700;
+export const FX_ROCKET_BLAST_R = 5.2; // shockwave ring radius at the end of the blast
+export const FX_ROCKET_DROPLETS = FX_BURST_PARTICLES; // radial water / spark droplets
+export const FX_ROCKET_SHAKE = 0.5; // brief subtle camera nudge on the victim / nearby ducks (was a 1.6 shake)
+export const FX_ROCKET_SHAKE_RADIUS = 12; // metres: everyone this close feels the blast
 export const FX_ROCKET_FLASH_MS = 420; // cyan screen-edge flash
 export const FX_IMPACT_LABEL_MS = 1100; // "BÙM!" popup lifetime
 /** Súng Sóng Âm: 3 staggered concentric rings + rising spray, recoil shake, white victim flash */
 export const FX_SONIC_RINGS = 3;
 export const FX_SONIC_RING_STAGGER_MS = 140; // ring n starts n × stagger after the blast
 export const FX_SONIC_RING_MS = 520; // each ring expands over this long (the wave itself is SONIC_WAVE_MS)
-export const FX_SONIC_SPRAY = 40; // rising water-spray particles
+export const FX_SONIC_SPRAY = FX_BURST_PARTICLES; // rising water-spray particles
 export const FX_SONIC_SHAKE = 0.9; // punchy recoil shake on the shooter
 export const FX_SONIC_VICTIM_FLASH_MS = 380; // white flash on knocked-back ducks
 /** Thả Trứng Gai: fiery crimson / amber burst with flying spiky shell fragments */
 export const FX_EGG_BURST_MS = 800;
-export const FX_EGG_FRAGMENTS = 16; // spiky shell fragments
+export const FX_EGG_FRAGMENTS = FX_BURST_PARTICLES; // spiky shell fragments
 export const FX_EGG_SHAKE = 1.2;
 export const FX_EGG_COLORS = { fire: '#D7263D', amber: '#FFB347', core: '#FFE8B0', shell: '#F3E7C9', spike: '#2B2B2B' } as const;
 /** Camera "kick" (launch) vs "shake" (impact): both feed sim.shakeUntil / sim.shakeAmp */

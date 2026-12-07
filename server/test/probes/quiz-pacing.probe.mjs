@@ -1,4 +1,4 @@
-// Quiz pacing probe (Request #12) — Playwright, 1 page (host) + bots, default 7 s quiz interval.
+// Quiz pacing probe (Request #11b) — Playwright, 1 page (host) + bots, default 7 s quiz interval.
 //
 //   PORT=3002 TEST_HOOKS=1 npx tsx src/index.ts &            (NO QUIZ_INTERVAL_MS override → 7 s)
 //   cp server/test/probes/quiz-pacing.probe.mjs /tmp/pw/ && cd /tmp/pw && PW_DIR=/tmp/pw node quiz-pacing.probe.mjs

@@ -4,110 +4,111 @@ import * as THREE from 'three';
 import { Sky } from '@react-three/drei';
 import type { Sky as SkyImpl } from 'three-stdlib';
 import { BIOMES, biomeWeights, type Biome } from '@shared/biomes';
+import { WEATHER_PARTICLES } from '@shared/constants';
 import { sim } from '../sim';
 
-/** Sun colour/intensity the chase light reads (updated every frame by <Atmosphere/>) */
+/**
+ * Shared atmosphere state written by <Atmosphere/> every frame and read by <FollowLight/> (and anything
+ * else that needs the current biome's sun colour / intensity) — plain mutable object, no React state.
+ * (Request #11: the sun casts NO shadow maps — flat blob shadows are used instead.)
+ */
 export const atmo = { sunColor: new THREE.Color('#FFF4D6'), sunIntensity: 2.6 };
 
-const mixColor = (out: THREE.Color, w: number[], pick: (b: Biome) => string) => {
+const scratch = new THREE.Color();
+/** blend(out, weights, pick): out = Σ weights[i] · pick(BIOMES[i]) (colours) */
+function blend(out: THREE.Color, weights: number[], pick: (b: Biome) => string): THREE.Color {
   out.setRGB(0, 0, 0);
-  const tmp = new THREE.Color();
   for (let i = 0; i < BIOMES.length; i++) {
-    if (w[i] <= 0) continue;
-    tmp.set(pick(BIOMES[i]));
-    out.r += tmp.r * w[i];
-    out.g += tmp.g * w[i];
-    out.b += tmp.b * w[i];
+    if (weights[i] <= 0) continue;
+    scratch.set(pick(BIOMES[i]));
+    out.r += scratch.r * weights[i];
+    out.g += scratch.g * weights[i];
+    out.b += scratch.b * weights[i];
   }
   return out;
-};
-const mixNum = (w: number[], pick: (b: Biome) => number) => w.reduce((acc, wi, i) => acc + wi * pick(BIOMES[i]), 0);
+}
+/** Σ weights[i] · pick(BIOMES[i]) (numbers) */
+function weightedSum(weights: number[], pick: (b: Biome) => number): number {
+  return BIOMES.reduce((sum, b, i) => sum + weights[i] * pick(b), 0);
+}
 
 /**
- * Biome atmosphere: fog, ambient/hemisphere/sun light, physical-sky parameters and a tint
- * dome are all blended from the local duck's track progress (±30 m around each boundary).
- * Gusts thicken the fog slightly so the desert / glacier really feel like weather.
+ * Sky, fog and lights that follow the biome under the duck: every colour is the weighted blend of the
+ * neighbouring biomes (`biomeWeights(progress)`), eased every frame so crossing a seam never snaps.
+ * Gusts (Bão Cát / Gió Tuyết) pull the fog 30 % closer. Mounted first in the scene so its useFrame
+ * runs before the one in <FollowLight/> that reads `atmosphere`.
  */
 export function Atmosphere() {
   const scene = useThree((s) => s.scene);
-  const ambient = useRef<THREE.AmbientLight>(null);
-  const hemi = useRef<THREE.HemisphereLight>(null);
-  const sky = useRef<SkyImpl>(null);
-  const skyGroup = useRef<THREE.Group>(null);
-  const dome = useRef<THREE.Mesh>(null);
+  const ambient = useRef<THREE.AmbientLight | null>(null);
+  const hemi = useRef<THREE.HemisphereLight | null>(null);
+  const sky = useRef<SkyImpl | null>(null);
+  const skyGroup = useRef<THREE.Group | null>(null);
+  const tint = useRef<THREE.Mesh | null>(null);
   const fog = useMemo(() => new THREE.Fog('#cfeef7', 70, 340), []);
-
   useLayoutEffect(() => {
     scene.fog = fog;
     return () => {
       scene.fog = null;
     };
   }, [scene, fog]);
-
-  const c = useMemo(() => ({ a: new THREE.Color(), fog: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), tint: new THREE.Color(), sunPos: new THREE.Vector3() }), []);
+  const pal = useMemo(() => ({ a: new THREE.Color(), fog: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), tint: new THREE.Color(), sunPos: new THREE.Vector3() }), []);
   const sunTarget = useMemo(() => new THREE.Vector3(), []);
-
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.1);
     const w = biomeWeights(sim.progress);
-    const gust = sim.env.windStrength; // 0..1
-
-    mixColor(c.fog, w, (b) => b.fog.color);
-    fog.color.copy(c.fog);
-    const near = mixNum(w, (b) => b.fog.near) * (1 - 0.3 * gust);
-    const far = mixNum(w, (b) => b.fog.far) * (1 - 0.3 * gust);
+    const gust = sim.env.windStrength;
+    blend(pal.fog, w, (b) => b.fog.color);
+    fog.color.copy(pal.fog);
+    const near = weightedSum(w, (b) => b.fog.near) * (1 - 0.3 * gust);
+    const far = weightedSum(w, (b) => b.fog.far) * (1 - 0.3 * gust);
     fog.near += (near - fog.near) * Math.min(1, dt * 3);
     fog.far += (far - fog.far) * Math.min(1, dt * 3);
-
     if (ambient.current) {
-      mixColor(c.a, w, (b) => b.ambient.color);
-      ambient.current.color.copy(c.a);
-      ambient.current.intensity = mixNum(w, (b) => b.ambient.intensity);
+      blend(pal.a, w, (b) => b.ambient.color);
+      ambient.current.color.copy(pal.a);
+      ambient.current.intensity = weightedSum(w, (b) => b.ambient.intensity);
     }
     if (hemi.current) {
-      mixColor(c.hemiSky, w, (b) => b.hemi.sky);
-      mixColor(c.hemiGround, w, (b) => b.hemi.ground);
-      hemi.current.color.copy(c.hemiSky);
-      hemi.current.groundColor.copy(c.hemiGround);
-      hemi.current.intensity = mixNum(w, (b) => b.hemi.intensity);
+      blend(pal.hemiSky, w, (b) => b.hemi.sky);
+      blend(pal.hemiGround, w, (b) => b.hemi.ground);
+      hemi.current.color.copy(pal.hemiSky);
+      hemi.current.groundColor.copy(pal.hemiGround);
+      hemi.current.intensity = weightedSum(w, (b) => b.hemi.intensity);
     }
-    mixColor(atmo.sunColor, w, (b) => b.sun.color);
-    atmo.sunIntensity = mixNum(w, (b) => b.sun.intensity);
-
-    // physical sky: lerp sun position & scattering parameters (crimson twilight in the caldera)
+    blend(atmo.sunColor, w, (b) => b.sun.color);
+    atmo.sunIntensity = weightedSum(w, (b) => b.sun.intensity);
     if (sky.current) {
-      const u = (sky.current.material as THREE.ShaderMaterial).uniforms;
+      const u = sky.current.material.uniforms;
       sunTarget.set(0, 0, 0);
       for (let i = 0; i < BIOMES.length; i++) {
         if (w[i] <= 0) continue;
-        const sp = BIOMES[i].sky.sun;
-        sunTarget.x += sp[0] * w[i];
-        sunTarget.y += sp[1] * w[i];
-        sunTarget.z += sp[2] * w[i];
+        const sun = BIOMES[i].sky.sun;
+        sunTarget.x += sun[0] * w[i];
+        sunTarget.y += sun[1] * w[i];
+        sunTarget.z += sun[2] * w[i];
       }
-      const sp = u.sunPosition.value as THREE.Vector3;
-      sp.lerp(sunTarget, Math.min(1, dt * 2.5));
-      u.turbidity.value = mixNum(w, (b) => b.sky.turbidity);
-      u.rayleigh.value = mixNum(w, (b) => b.sky.rayleigh);
-      u.mieCoefficient.value = mixNum(w, (b) => b.sky.mie);
+      u.sunPosition.value.lerp(sunTarget, Math.min(1, dt * 2.5));
+      u.turbidity.value = weightedSum(w, (b) => b.sky.turbidity);
+      u.rayleigh.value = weightedSum(w, (b) => b.sky.rayleigh);
+      u.mieCoefficient.value = weightedSum(w, (b) => b.sky.mie);
     }
-    if (skyGroup.current) skyGroup.current.position.z = sim.z; // dome travels with the duck
-    if (dome.current) {
-      mixColor(c.tint, w, (b) => b.skyTint.color);
-      const m = dome.current.material as THREE.MeshBasicMaterial;
-      m.color.copy(c.tint);
-      m.opacity += (mixNum(w, (b) => b.skyTint.opacity) - m.opacity) * Math.min(1, dt * 3);
+    if (skyGroup.current) skyGroup.current.position.z = sim.z;
+    if (tint.current) {
+      blend(pal.tint, w, (b) => b.skyTint.color);
+      const m = tint.current.material as THREE.MeshBasicMaterial;
+      m.color.copy(pal.tint);
+      m.opacity += (weightedSum(w, (b) => b.skyTint.opacity) - m.opacity) * Math.min(1, dt * 3);
     }
   });
-
   return (
     <>
       <ambientLight ref={ambient} intensity={0.55} color="#dfefff" />
       <hemisphereLight ref={hemi} args={['#bfe8ff', '#3f7a3a', 0.75]} />
       <group ref={skyGroup}>
         <Sky ref={sky} distance={1500} sunPosition={[42, 84, 30]} turbidity={5} rayleigh={1.4} mieCoefficient={0.004} mieDirectionalG={0.85} />
-        {/* tint dome just inside the sky: warm amber haze / crimson twilight without touching the sky shader */}
-        <mesh ref={dome} frustumCulled={false} renderOrder={-1}>
+        {/* sky tint dome (inside of a big sphere, drawn behind everything) */}
+        <mesh ref={tint} frustumCulled={false} renderOrder={-1}>
           <sphereGeometry args={[1400, 24, 16]} />
           <meshBasicMaterial color="#ffffff" transparent opacity={0} side={THREE.BackSide} depthWrite={false} fog={false} toneMapped={false} />
         </mesh>
@@ -116,10 +117,9 @@ export function Atmosphere() {
   );
 }
 
-// ------------------------------------------------------------------ weather ----
-
 type Kind = 'sand' | 'snow' | 'ember';
 
+/** 8×8 soft white dot used by the weather points */
 function makeDotTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = 8;
@@ -132,108 +132,108 @@ function makeDotTexture(): THREE.Texture {
   return t;
 }
 
-const COUNTS: Record<Kind, number> = { sand: 420, snow: 700, ember: 260 };
-const BOX: Record<Kind, [number, number, number]> = { sand: [70, 14, 90], snow: [60, 26, 80], ember: [60, 22, 80] };
+/** Request #12 — ONE pooled weather cloud: WEATHER_PARTICLES (25) streaks shared by the three zones. */
+const N = WEATHER_PARTICLES;
+/** cloud box around the duck (metres): [width, height, depth] */
+const BOX: [number, number, number] = [60, 20, 80];
+const WEATHER_GEO = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 10, 0), 200);
+  return g;
+})();
+const WEATHER_MAT = new THREE.PointsMaterial({ size: 0.2, transparent: true, opacity: 0.7, depthWrite: false, sizeAttenuation: true, toneMapped: false });
+/** per-particle constant random drift (seeded once at module load, never reallocated) */
+const DRIFT = (() => {
+  const d = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    d[i * 3] = (Math.random() - 0.5) * 0.6;
+    d[i * 3 + 1] = Math.random();
+    d[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
+  }
+  return d;
+})();
+const WEATHER_LOOK: Record<Kind, { color: THREE.Color; opacity: number; size: number; vy: number }> = {
+  sand: { color: new THREE.Color('#F4D9A6'), opacity: 0.4, size: 0.22, vy: 0 },
+  snow: { color: new THREE.Color('#FFFFFF'), opacity: 0.8, size: 0.16, vy: -1.4 },
+  ember: { color: new THREE.Color('#FF8A3D'), opacity: 0.9, size: 0.14, vy: 1.2 },
+};
 
 /**
- * Zone weather around the local duck: sand streaks (desert, only during a Bão Cát gust,
- * blown sideways with the wind), light falling snow (glacier, always; sideways + denser
- * during a Gió Tuyết gust) and rising embers (caldera, always). Purely cosmetic.
+ * Zone weather around the local duck — Request #12 budget: a single pre-mounted `Points` of
+ * WEATHER_PARTICLES (25) streaks, one shared geometry / material, hidden with `visible = false` outside
+ * the weather zones and switched between looks (sand / snow / ember) by setting material props — no React
+ * state, no mesh mounts, no per-frame attribute re-creation (25 × 3 floats rewritten per frame).
+ * Sand streaks (desert) blow sideways with a Bão Cát gust, snow (glacier) always falls and drifts harder
+ * during a Gió Tuyết gust, embers (caldera) always rise. Purely cosmetic.
  */
 export function Weather() {
   const tex = useMemo(() => makeDotTexture(), []);
-  const refs = useRef<Record<Kind, THREE.Points | null>>({ sand: null, snow: null, ember: null });
-  const data = useMemo(() => {
-    const out = {} as Record<Kind, { pos: Float32Array; vel: Float32Array; box: [number, number, number] }>;
-    (['sand', 'snow', 'ember'] as Kind[]).forEach((k) => {
-      const n = COUNTS[k];
-      const pos = new Float32Array(n * 3);
-      const vel = new Float32Array(n * 3);
-      const [bx, by, bz] = BOX[k];
-      for (let i = 0; i < n; i++) {
-        pos[i * 3] = (Math.random() - 0.5) * bx;
-        pos[i * 3 + 1] = Math.random() * by;
-        pos[i * 3 + 2] = (Math.random() - 0.5) * bz;
-        vel[i * 3] = (Math.random() - 0.5) * 0.6;
-        vel[i * 3 + 1] = k === 'ember' ? 1.2 + Math.random() * 2.2 : k === 'snow' ? -(1.4 + Math.random() * 1.6) : 0;
-        vel[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
-      }
-      out[k] = { pos, vel, box: [bx, by, bz] };
-    });
-    return out;
+  const ref = useRef<THREE.Points | null>(null);
+  // bind the sprite texture BEFORE the first frame / shader compile (a later map change would need a new program)
+  useLayoutEffect(() => {
+    WEATHER_MAT.map = tex;
+    WEATHER_MAT.needsUpdate = true;
+  }, [tex]);
+  const pos = useMemo(() => {
+    const a = WEATHER_GEO.attributes.position as THREE.BufferAttribute;
+    const arr = a.array as Float32Array;
+    for (let i = 0; i < N; i++) {
+      arr[i * 3] = (Math.random() - 0.5) * BOX[0];
+      arr[i * 3 + 1] = Math.random() * BOX[1];
+      arr[i * 3 + 2] = (Math.random() - 0.5) * BOX[2];
+    }
+    a.needsUpdate = true;
+    return arr;
   }, []);
-  const geos = useMemo(() => {
-    const out = {} as Record<Kind, THREE.BufferGeometry>;
-    (['sand', 'snow', 'ember'] as Kind[]).forEach((k) => {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(data[k].pos, 3));
-      out[k] = g;
-    });
-    return out;
-  }, [data]);
 
   useFrame((_, rawDt) => {
+    const pts = ref.current;
+    if (!pts) return;
+    const zone = Math.min(3, Math.max(0, Math.floor(sim.progress * 4)));
+    const kind: Kind | null = zone === 1 ? 'sand' : zone === 2 ? 'snow' : zone === 3 ? 'ember' : null;
+    if (kind === null) {
+      pts.visible = false;
+      return;
+    }
+    pts.visible = true;
     const dt = Math.min(rawDt, 0.1);
     const t = performance.now() / 1000;
-    const zone = Math.min(3, Math.max(0, Math.floor(sim.progress * 4)));
     const wind = sim.env;
-    (['sand', 'snow', 'ember'] as Kind[]).forEach((k) => {
-      const pts = refs.current[k];
-      if (!pts) return;
-      const active = k === 'sand' ? zone === 1 : k === 'snow' ? zone === 2 : zone === 3;
-      pts.visible = active;
-      if (!active) return;
-      const m = pts.material as THREE.PointsMaterial;
-      const d = data[k];
-      const [bx, by, bz] = d.box;
-      // gust → sand streaks race sideways with the wind, snow drifts and thickens
-      const gust = wind.windStrength * (wind.wind === (k === 'sand' ? 'sand' : 'snow') ? 1 : 0);
-      const windVx = k === 'ember' ? 0 : wind.windDir * (k === 'sand' ? 14 + 16 * gust : 2.5 + 4 * gust) * (gust > 0 ? 1 : k === 'snow' ? 0.25 : 0);
-      if (k === 'sand') m.opacity = 0.25 + 0.6 * gust;
-      else if (k === 'snow') m.opacity = 0.75;
-      else m.opacity = 0.85;
-      const scale = k === 'sand' ? 0.12 + 0.22 * gust : 1;
-      m.size = (k === 'sand' ? 0.22 : k === 'snow' ? 0.16 : 0.14) * scale;
-      for (let i = 0; i < COUNTS[k]; i++) {
-        let x = d.pos[i * 3] + (d.vel[i * 3] + windVx) * dt;
-        let y = d.pos[i * 3 + 1] + d.vel[i * 3 + 1] * dt + (k === 'ember' ? Math.sin(t * 2 + i) * 0.4 * dt : 0);
-        let z = d.pos[i * 3 + 2] + d.vel[i * 3 + 2] * dt;
-        if (x > bx / 2) x -= bx;
-        else if (x < -bx / 2) x += bx;
-        if (y > by) y -= by;
-        else if (y < 0) y += by;
-        if (z > bz / 2) z -= bz;
-        else if (z < -bz / 2) z += bz;
-        d.pos[i * 3] = x;
-        d.pos[i * 3 + 1] = y;
-        d.pos[i * 3 + 2] = z;
-      }
-      (geos[k].attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    });
+    const look = WEATHER_LOOK[kind];
+    // gust → sand streaks race sideways with the wind, snow drifts and thickens
+    const gust = wind.windStrength * (wind.wind === kind ? 1 : 0);
+    const windVx = kind === 'ember' ? 0 : wind.windDir * (kind === 'sand' ? 14 + 16 * gust : 2.5 + 4 * gust) * (gust > 0 ? 1 : kind === 'snow' ? 0.25 : 0);
+    const m = pts.material as THREE.PointsMaterial;
+    m.color.copy(look.color);
+    m.opacity = kind === 'sand' ? 0.25 + 0.6 * gust : look.opacity;
+    m.size = kind === 'sand' ? look.size * (0.55 + gust) : look.size;
+    const [bx, by, bz] = BOX;
+    for (let i = 0; i < N; i++) {
+      let x = pos[i * 3] + (DRIFT[i * 3] + windVx) * dt;
+      let y = pos[i * 3 + 1] + (look.vy * (0.6 + DRIFT[i * 3 + 1]) + (kind === 'ember' ? Math.sin(t * 2 + i) * 0.4 : 0)) * dt;
+      let z = pos[i * 3 + 2] + DRIFT[i * 3 + 2] * dt;
+      if (x > bx / 2) x -= bx;
+      else if (x < -bx / 2) x += bx;
+      if (y > by) y -= by;
+      else if (y < 0) y += by;
+      if (z > bz / 2) z -= bz;
+      else if (z < -bz / 2) z += bz;
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = y;
+      pos[i * 3 + 2] = z;
+    }
+    (WEATHER_GEO.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   });
-
-  const pts = (k: Kind, color: string, opacity: number) => (
-    <points
-      key={k}
-      ref={(el) => void (refs.current[k] = el)}
-      geometry={geos[k]}
-      visible={false}
-      frustumCulled={false}
-    >
-      <pointsMaterial map={tex} color={color} size={0.16} transparent opacity={opacity} depthWrite={false} sizeAttenuation toneMapped={false} />
-    </points>
-  );
 
   return (
     <WeatherFollow>
-      {pts('sand', '#F4D9A6', 0.4)}
-      {pts('snow', '#FFFFFF', 0.8)}
-      {pts('ember', '#FF8A3D', 0.9)}
+      <points ref={ref} geometry={WEATHER_GEO} material={WEATHER_MAT} visible={false} frustumCulled={false} />
     </WeatherFollow>
   );
 }
 
-/** Keeps the particle boxes centred on the duck (the particles themselves live in local space) */
+/** Keeps the particle box centred on the duck (the particles themselves live in local space) */
 function WeatherFollow({ children }: { children: ReactNode }) {
   const g = useRef<THREE.Group>(null);
   useFrame(() => {

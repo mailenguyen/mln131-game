@@ -11,6 +11,9 @@ import {
   FX_IMPACT_LABEL_MS,
   FX_ROCKET_BLAST_MS,
   FX_ROCKET_BLAST_R,
+  FX_BURST_PARTICLES,
+  FX_POOL_RINGS,
+  FX_POOL_ROCKETS,
   FX_ROCKET_DROPLETS,
   FX_ROCKET_MUZZLE_MS,
   FX_ROCKET_TRAIL_LEN,
@@ -50,10 +53,10 @@ import { emitParticle } from './particles';
  *  - The frame loop allocates nothing: no `filter`/`slice`/`Object.values`/`new Set`, only ref mutation.
  */
 
-const ROCKET_POOL = 6;
+const ROCKET_POOL = FX_POOL_ROCKETS; // Request #12: fixed pre-mounted pool (4)
 const EGG_POOL = 8;
 const BUMP_POOL = 4;
-const BLAST_POOL = 4; // rocket explosions (dome + inner core + label)
+const BLAST_POOL = FX_POOL_RINGS; // Request #12: rocket explosions = 1 expanding shockwave ring + label
 const SONIC_POOL = 3; // sonic blasts (3 rings each)
 const EGG_BURST_POOL = 4;
 const LAUNCH_POOL = 3; // muzzle flashes
@@ -88,6 +91,15 @@ const ROCKET_DROP_COLS = [new THREE.Color('#7DF9FF'), new THREE.Color('#FFFFFF')
 const EGG_FRAG_COLS = [new THREE.Color(FX_EGG_COLORS.fire), new THREE.Color(FX_EGG_COLORS.amber), new THREE.Color(FX_EGG_COLORS.shell)];
 const SPRAY_COLS = [new THREE.Color('#FFFFFF'), new THREE.Color('#BAE6FD'), new THREE.Color('#67E8F9')];
 const BUMP_COL = new THREE.Color('#FFF4C2');
+/** Request #12: the rocket/mine shockwave ring — one shared flat ring geometry, one material per pooled ring */
+const BLAST_RING_GEO = (() => {
+  const g = new THREE.RingGeometry(0.8, 1, 56);
+  g.rotateX(-Math.PI / 2);
+  return g;
+})();
+const BLAST_RING_MATS = Array.from({ length: FX_POOL_RINGS }, () =>
+  new THREE.MeshBasicMaterial({ color: '#7DD3FC', transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+);
 
 /** emit-once bookkeeping for a store burst array (entries are appended with performance.now() stamps) */
 interface Seen {
@@ -109,10 +121,16 @@ export function Combat() {
   const bumpLabels = useRef<(Sprite | null)[]>([]);
   const headings = useRef<Map<number, number>>(new Map());
   const rocketSeen = useRef<Map<number, number>>(new Map()); // projectile id → frame stamp (purge stale headings)
+  /**
+   * Request #12 bug fix — rocket parts (core / glow / trail) resolved ONCE per pooled slot by NAME.
+   * The old child-index lookup (children[0] / [3] / [4]) predated the <RocketModel /> extraction and hit
+   * the model GROUP, so `core.material` was undefined → a TypeError thrown inside useFrame on EVERY frame a
+   * rocket was in flight, aborting the remaining frame subscribers (Sim, camera, …) = a visible stutter.
+   */
+  const rocketParts = useRef<({ core?: THREE.Mesh; glow?: THREE.Mesh; trail?: THREE.Points } | undefined)[]>([]);
   // rocket explosions
   const blastGroups = useRef<(THREE.Group | null)[]>([]);
-  const blastDomes = useRef<(THREE.Mesh | null)[]>([]);
-  const blastInners = useRef<(THREE.Mesh | null)[]>([]);
+  const blastRings = useRef<(THREE.Mesh | null)[]>([]);
   const blastLabels = useRef<(Sprite | null)[]>([]);
   // sonic blasts: rings[blast][ring]
   const sonicGroups = useRef<(THREE.Group | null)[]>([]);
@@ -132,7 +150,7 @@ export function Combat() {
   const blastSeeds = useMemo(() => seeds(FX_ROCKET_DROPLETS, 7, 5.5, 11, 3, 9), []);
   const spraySeeds = useMemo(() => seeds(FX_SONIC_SPRAY, 11, 1.2, 3.2, 4, 8.5), []);
   const fragSeeds = useMemo(() => seeds(FX_EGG_FRAGMENTS, 23, 3, 6.5, 3, 7), []);
-  const bumpSeeds = useMemo(() => seeds(26, 5, 1.5, 4, 2, 5), []);
+  const bumpSeeds = useMemo(() => seeds(FX_BURST_PARTICLES, 5, 1.5, 4, 2, 5), []); // Request #12: 26 → 8 sparks
 
   // ---- cached label textures / materials (pooled sprites, no DOM) ----
   const labelMats = useMemo(
@@ -178,11 +196,15 @@ export function Combat() {
       const pr = s.projectiles[id];
       if (pr.kind !== 'rocket') continue;
       const g = rocketRefs.current[ri];
-      const trail = g?.children[4] as THREE.Points | undefined;
       const trailGeo = trailGeos[ri];
       ri++;
       rocketSeen.current.set(pr.id, stamp);
       if (!g) continue;
+      let parts = rocketParts.current[ri - 1];
+      if (!parts) {
+        parts = rocketParts.current[ri - 1] = { core: g.getObjectByName('rocket-core') as THREE.Mesh | undefined, glow: g.getObjectByName('rocket-glow') as THREE.Mesh | undefined, trail: g.getObjectByName('rocket-trail') as THREE.Points | undefined };
+      }
+      const trail = parts.trail;
       let heading = headings.current.get(pr.id) ?? (pr.heading ?? 0);
       const target = pr.targetId ? s.states[pr.targetId] : undefined;
       if (target) {
@@ -200,12 +222,12 @@ export function Combat() {
       g.position.set(pr.x, 0.45 + Math.sin(now / 60) * 0.05, pr.z);
       g.rotation.y = heading;
       g.visible = inWindow(pr.z, 40);
-      const glow = g.children[3] as THREE.Mesh | undefined;
-      if (glow) (glow.material as THREE.MeshBasicMaterial).opacity = 0.32 + Math.sin(now / 40) * 0.14;
-      const core = g.children[0] as THREE.Mesh | undefined;
-      if (core) (core.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.1 + Math.sin(now / 30) * 0.3;
+      const glowMat = parts.glow?.material as THREE.MeshBasicMaterial | undefined;
+      if (glowMat) glowMat.opacity = 0.32 + Math.sin(now / 40) * 0.14;
+      const coreMat = parts.core?.material as THREE.MeshStandardMaterial | undefined;
+      if (coreMat) coreMat.emissiveIntensity = 1.1 + Math.sin(now / 30) * 0.3;
       // twin-spiral water-jet trail: two counter-phase helices that fade toward the tail
-      if (trail && trailGeo) {
+      if (trail && trailGeo && g.visible) {
         const pos = trailGeo.attributes.position as THREE.BufferAttribute;
         const sx = Math.sin(heading);
         const cz = Math.cos(heading);
@@ -219,7 +241,9 @@ export function Combat() {
           pos.setXYZ(i, pr.x - sx * back + cz * Math.cos(ang) * rad, 0.45 + Math.sin(ang) * rad * 0.6 + f * 0.15, pr.z + cz * back + sx * Math.cos(ang) * rad);
         }
         pos.needsUpdate = true;
-        trail.visible = g.visible;
+        trail.visible = true;
+      } else if (trail) {
+        trail.visible = false;
       }
     }
     for (let i = ri; i < ROCKET_POOL; i++) {
@@ -265,15 +289,15 @@ export function Combat() {
       g.position.set(l.x, 0.5, l.z);
       g.rotation.y = l.heading;
       g.scale.setScalar(0.7 + k * 1.6);
-      const m = g.children[0] as THREE.Mesh;
-      (m.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.95;
+      const m = (g.children[0] as THREE.Mesh | undefined)?.material as THREE.MeshBasicMaterial | undefined;
+      if (m) m.opacity = (1 - k) * 0.95; // guarded: a missing part must never throw inside useFrame
     }
     for (let i = li; i < LAUNCH_POOL; i++) {
       const g = launchGroups.current[i];
       if (g) g.visible = false;
     }
 
-    // ---- rocket explosions: emit droplets once, then animate dome + inner core + "BÙM!" ----
+    // ---- rocket explosions: emit the droplets once, then animate the shockwave ring + "BÙM!" ----
     forEachNew(s.rocketBlasts, seenBlasts.current, (b) => {
       if (!inWindow(b.z, 60)) return;
       for (let i = 0; i < FX_ROCKET_DROPLETS; i++) {
@@ -288,8 +312,7 @@ export function Combat() {
       const b = blasts[i];
       if (now - b.at >= FX_ROCKET_BLAST_MS) continue;
       const grp = blastGroups.current[bi];
-      const dome = blastDomes.current[bi];
-      const inner = blastInners.current[bi];
+      const ring = blastRings.current[bi];
       const label = blastLabels.current[bi];
       bi++;
       if (!grp) continue;
@@ -298,14 +321,11 @@ export function Combat() {
       const near = inWindow(b.z, 40);
       grp.position.set(b.x, 0, b.z);
       grp.visible = near;
-      if (dome) {
-        const e = 1 - Math.pow(1 - k, 3); // ease-out expansion
-        dome.scale.set(FX_ROCKET_BLAST_R * (0.25 + e * 0.9), FX_ROCKET_BLAST_R * (0.55 + e * 0.45), FX_ROCKET_BLAST_R * (0.25 + e * 0.9));
-        (dome.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.55;
-      }
-      if (inner) {
-        inner.scale.setScalar(1.4 + k * 2.2);
-        (inner.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.9 - k * 1.8);
+      // Request #12: ONE flat shockwave ring expanding along the water (ease-out), fading as it grows
+      if (ring) {
+        const e = 1 - Math.pow(1 - k, 3);
+        ring.scale.setScalar(FX_ROCKET_BLAST_R * (0.12 + e * 0.88));
+        (ring.material as THREE.MeshBasicMaterial).opacity = (1 - k) * 0.9;
       }
       if (label) {
         // the popup outlives the dome a little (FX_IMPACT_LABEL_MS), rising and fading
@@ -451,8 +471,7 @@ export function Combat() {
           visible={false}
         >
           <RocketModel />
-          {/* index 4 = the trail (children 0–3 are the model parts) */}
-          <points geometry={trailGeos[i]} material={trailMat} frustumCulled={false} visible={false} />
+          <points name="rocket-trail" geometry={trailGeos[i]} material={trailMat} frustumCulled={false} visible={false} />
         </group>
       ))}
       {/* thorny eggs */}
@@ -486,7 +505,8 @@ export function Combat() {
           </mesh>
         </group>
       ))}
-      {/* rocket explosions: dome + inner core + "BÙM!" sprite (droplets live in the global particle ring) */}
+      {/* Request #12 rocket explosions: ONE expanding shockwave ring (module-level shared geometry, one material
+          per pooled ring so each fades on its own) + "BÙM!" sprite; the droplets live in the global particle ring */}
       {Array.from({ length: BLAST_POOL }, (_, i) => (
         <group
           key={`x${i}`}
@@ -497,23 +517,13 @@ export function Combat() {
         >
           <mesh
             ref={(el) => {
-              blastDomes.current[i] = el;
+              blastRings.current[i] = el;
             }}
-            position={[0, 0, 0]}
+            geometry={BLAST_RING_GEO}
+            material={BLAST_RING_MATS[i]}
+            position={[0, 0.12, 0]}
             frustumCulled={false}
-          >
-            <sphereGeometry args={[1, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
-            <meshBasicMaterial color="#7DD3FC" transparent opacity={0.55} depthWrite={false} toneMapped={false} blending={THREE.AdditiveBlending} side={THREE.DoubleSide} />
-          </mesh>
-          <mesh
-            ref={(el) => {
-              blastInners.current[i] = el;
-            }}
-            frustumCulled={false}
-          >
-            <sphereGeometry args={[1, 12, 10]} />
-            <meshBasicMaterial color="#FFFFFF" transparent opacity={0.9} depthWrite={false} toneMapped={false} blending={THREE.AdditiveBlending} />
-          </mesh>
+          />
           <sprite
             ref={(el) => {
               blastLabels.current[i] = el;
@@ -601,7 +611,8 @@ export function Combat() {
 function RocketModel() {
   return (
     <group>
-      <mesh rotation={[Math.PI / 2, 0, 0]}>
+      {/* names = the stable lookup keys for the frame loop (Request #12), never child indexes */}
+      <mesh name="rocket-core" rotation={[Math.PI / 2, 0, 0]}>
         <capsuleGeometry args={[FX_ROCKET_WARHEAD_R, 0.9, 4, 12]} />
         <meshStandardMaterial color="#E8F6FF" emissive="#4FC3FF" emissiveIntensity={1.1} roughness={0.25} />
       </mesh>
@@ -620,7 +631,7 @@ function RocketModel() {
           );
         })}
       </group>
-      <mesh>
+      <mesh name="rocket-glow">
         <sphereGeometry args={[FX_ROCKET_WARHEAD_R * 1.9, 14, 12]} />
         <meshBasicMaterial color="#7DD3FC" transparent opacity={0.35} depthWrite={false} toneMapped={false} blending={THREE.AdditiveBlending} />
       </mesh>

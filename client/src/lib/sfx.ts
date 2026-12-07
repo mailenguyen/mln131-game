@@ -1,8 +1,25 @@
 import { useStore } from '../store';
+import { SFX_COOLDOWN_MS } from '@shared/constants';
 
 /** Tiny WebAudio synth — no external audio assets needed. */
 class Sfx {
   private ctx: AudioContext | null = null;
+  /** Request #12: per-sound last-played stamp (performance.now()) — the 80 ms cooldown key */
+  private last = new Map<string, number>();
+
+  /**
+   * Request #12 — per-sound cooldown (SFX_COOLDOWN_MS = 80 ms): the same sound triggered twice within
+   * 80 ms (a mine + a rocket exploding in the same tick, two bumps in one frame…) plays ONCE, so a burst
+   * of simultaneous events never stacks dozens of oscillators / noise buffers on the audio thread.
+   * `volume` variants of warp() share one key on purpose.
+   */
+  private gate(key: string): boolean {
+    const now = performance.now();
+    const prev = this.last.get(key);
+    if (prev !== undefined && now - prev < SFX_COOLDOWN_MS) return false;
+    this.last.set(key, now);
+    return true;
+  }
 
   private ensure(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -79,85 +96,104 @@ class Sfx {
   }
 
   correct() {
+    if (!this.gate('correct')) return;
     this.tone(660, 0.12, 'triangle', 0.22);
     this.tone(990, 0.22, 'triangle', 0.22, 0.1);
   }
   wrong() {
+    if (!this.gate('wrong')) return;
     this.tone(220, 0.22, 'sawtooth', 0.14);
     this.tone(150, 0.3, 'sawtooth', 0.14, 0.12);
   }
   question() {
+    if (!this.gate('question')) return;
     this.tone(880, 0.09, 'sine', 0.16);
     this.tone(1175, 0.14, 'sine', 0.16, 0.11);
   }
   countdown() {
+    if (!this.gate('countdown')) return;
     this.tone(523, 0.14, 'sine', 0.2);
   }
   go() {
+    if (!this.gate('go')) return;
     this.tone(784, 0.4, 'sine', 0.24);
     this.tone(1046, 0.5, 'sine', 0.18, 0.05);
   }
   turbo() {
+    if (!this.gate('turbo')) return;
     this.tone(280, 0.4, 'sine', 0.16, 0, 950);
   }
   shield() {
+    if (!this.gate('shield')) return;
     this.tone(520, 0.3, 'triangle', 0.14, 0, 780);
   }
   finish() {
+    if (!this.gate('finish')) return;
     [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.2, i * 0.12));
     this.tone(1318, 0.6, 'triangle', 0.18, 0.5);
   }
   tick() {
+    if (!this.gate('tick')) return;
     this.tone(1300, 0.035, 'square', 0.05);
   }
   hit() {
+    if (!this.gate('hit')) return;
     // log collision: dull thud
     this.tone(150, 0.18, 'square', 0.12, 0, 60);
     this.tone(90, 0.28, 'sine', 0.2, 0.02, 40);
   }
   rock() {
+    if (!this.gate('rock')) return;
     // rock impact: sharp stone crack + low thud
     this.tone(2200, 0.03, 'square', 0.08, 0, 900);
     this.tone(180, 0.12, 'square', 0.14, 0.01, 70);
     this.tone(70, 0.3, 'sine', 0.22, 0.03, 35);
   }
   whirl() {
+    if (!this.gate('whirl')) return;
     // whirlpool core: swirling downward sweep
     this.tone(900, 0.5, 'sine', 0.12, 0, 180);
     this.tone(600, 0.42, 'triangle', 0.06, 0.04, 120);
   }
   pad() {
+    if (!this.gate('pad')) return;
     // boost chevron: rising whoosh
     this.tone(480, 0.28, 'sine', 0.16, 0, 1150);
     this.tone(720, 0.2, 'triangle', 0.08, 0.05, 1400);
   }
   flip() {
+    if (!this.gate('flip')) return;
     this.tone(1200, 0.05, 'triangle', 0.1);
     this.tone(1600, 0.07, 'triangle', 0.1, 0.05);
   }
   wind() {
+    if (!this.gate('wind')) return;
     // Bão Cát / Gió Tuyết gust: airy whoosh sweeping down then up
     this.tone(900, 0.9, 'sawtooth', 0.035, 0, 300);
     this.tone(420, 1.1, 'triangle', 0.05, 0.1, 700);
   }
   boom() {
+    if (!this.gate('boom')) return;
     // mine / meteor explosion: noise-like crack + deep thump
     this.tone(1600, 0.05, 'square', 0.1, 0, 200);
     this.tone(120, 0.35, 'sawtooth', 0.16, 0.01, 40);
     this.tone(55, 0.5, 'sine', 0.24, 0.03, 28);
   }
   jump() {
+    if (!this.gate('jump')) return;
     // wave ramp: springy upward sweep
     this.tone(300, 0.3, 'sine', 0.18, 0, 900);
     this.tone(600, 0.25, 'triangle', 0.1, 0.05, 1300);
   }
   ice() {
+    if (!this.gate('ice')) return;
     // ice strip: crystalline glide
     this.tone(1500, 0.18, 'triangle', 0.1, 0, 2100);
     this.tone(2200, 0.22, 'sine', 0.07, 0.08, 2600);
   }
   // ---- combat (Request #8, layers boosted in #10) ----
   fire() {
+    if (!this.gate('fire')) return;
     // Tên Lửa Nước launch: crisp high-pressure water-jet whoosh + a short thump as it leaves the beak
     this.noise(0.42, 0.16, 500, 7000, 0, 900);
     this.tone(200, 0.38, 'sawtooth', 0.1, 0, 1500);
@@ -165,6 +201,7 @@ class Sfx {
     this.tone(90, 0.12, 'sine', 0.18, 0, 50);
   }
   rocketBlast() {
+    if (!this.gate('rocketBlast')) return;
     // Tên Lửa Nước impact: sub-bass boom + cracking water burst + splash tail
     this.sub(120, 0.75, 0.34, 0.01);
     this.tone(1600, 0.05, 'square', 0.1, 0, 180);
@@ -173,11 +210,13 @@ class Sfx {
     this.noise(0.35, 0.08, 2500, 9000, 0.05, 3000);
   }
   bump(heavy: boolean) {
+    if (!this.gate('bump')) return;
     // Đẩy Nhau: soft rubbery thud (heavier when rammed by a boosted duck)
     this.tone(heavy ? 140 : 220, heavy ? 0.18 : 0.1, 'sine', heavy ? 0.22 : 0.14, 0, heavy ? 70 : 120);
     this.tone(700, 0.05, 'square', 0.05, 0);
   }
   sonic() {
+    if (!this.gate('sonic')) return;
     // Súng Sóng Âm: rising vibrato quack-wave — now with a sub thump and a water whoosh under it
     this.tone(300, 0.5, 'sawtooth', 0.12, 0, 1100);
     this.tone(450, 0.45, 'square', 0.04, 0.05, 1500);
@@ -185,11 +224,13 @@ class Sfx {
     this.noise(0.5, 0.1, 300, 4200, 0.03, 700);
   }
   egg() {
+    if (!this.gate('egg')) return;
     // Thả Trứng Gai: soft plop
     this.tone(500, 0.12, 'sine', 0.12, 0, 200);
     this.tone(180, 0.15, 'triangle', 0.08, 0.06, 90);
   }
   eggBurst() {
+    if (!this.gate('eggBurst')) return;
     // Thả Trứng Gai trip: fiery crack + sub thump + shell-shatter crackle
     this.sub(130, 0.5, 0.3, 0.01);
     this.tone(2200, 0.04, 'square', 0.09, 0, 600);
@@ -197,6 +238,7 @@ class Sfx {
     this.noise(0.4, 0.18, 900, 8000, 0.01, 1200);
   }
   warp(volume = 1) {
+    if (!this.gate('warp')) return;
     // Cổng Dịch Chuyển: rising shimmer (violet) into a deep whoosh, then a soft arrival chime
     this.tone(220, 0.55, 'sine', 0.14 * volume, 0, 1600);
     this.tone(440, 0.5, 'triangle', 0.08 * volume, 0.04, 2400);

@@ -295,8 +295,8 @@ export function Sim() {
         sim.rockStunUntil = now + MINE_STUN_MS;
         sim.rockHitAt = now;
         sim.mineHitAt = now;
-        sim.shakeUntil = now + 450;
-        sim.shakeAmp = 1;
+        sim.shakeUntil = now + 300;
+        sim.shakeAmp = 0.5; // Request #12: small camera nudge instead of a heavy shake (the burst is 8 sparks)
         sim.progress = Math.max(0, sim.progress - MINE_KNOCKBACK_M / sim.trackLength);
         sim.z = -sim.progress * sim.trackLength;
         sfx.boom();
@@ -392,8 +392,8 @@ export function Sim() {
         sim.rockStunUntil = now + METEOR_STUN_MS;
         sim.rockHitAt = now;
         sim.meteorHitAt = now;
-        sim.shakeUntil = now + 600;
-        sim.shakeAmp = 1.4;
+        sim.shakeUntil = now + 400;
+        sim.shakeAmp = 0.6; // Request #12: small camera nudge instead of a heavy shake
         sim.progress = Math.max(0, sim.progress - METEOR_KNOCKBACK_M / sim.trackLength);
         sim.z = -sim.progress * sim.trackLength;
         sfx.boom();

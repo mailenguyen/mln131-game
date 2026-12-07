@@ -180,6 +180,8 @@ interface GameState {
   finished: { place: number; finishMs: number; remaining: number } | null;
   /** ids of everyone who has crossed the line this match (live, so the "Còn N vịt" counter stays fresh) */
   finishedIds: string[];
+  /** finish time (ms) of every racer that crossed the line — feeds the shared race-order comparator (Request #12) */
+  finishMsById: Record<string, number>;
   /** Finished players may switch to a spectator camera following the leading unfinished racer */
   spectator: boolean;
   muted: boolean;
@@ -272,6 +274,7 @@ export const useStore = create<GameState>((set, get) => ({
   result: null,
   finished: null,
   finishedIds: [],
+  finishMsById: {},
   spectator: false,
   muted: loadMuted(),
   weapon: null,
@@ -311,6 +314,7 @@ export const useStore = create<GameState>((set, get) => ({
       flash: null,
       finished: null,
       finishedIds: [],
+      finishMsById: {},
       spectator: false,
       fx: null,
       shieldUntil: null,
@@ -353,6 +357,7 @@ export const useStore = create<GameState>((set, get) => ({
       flash: null,
       finished: null,
       finishedIds: [],
+      finishMsById: {},
       spectator: false,
       fx: null,
       shieldUntil: null,
@@ -405,7 +410,7 @@ export const useStore = create<GameState>((set, get) => ({
     const modalOpen = !!s.quiz;
     set({
       quiz: null,
-      // Request #12: the countdown is known from the result on (window bound now, tightened by quiz:ended once
+      // Request #11b: the countdown is known from the result on (window bound now, tightened by quiz:ended once
       // everyone has picked); the HUD only shows it once the cards are gone, i.e. right after the pick
       nextQuizAt: typeof p.nextQuizAt === 'number' ? toLocal(p.nextQuizAt) : s.nextQuizAt,
       flash: modalOpen ? nextFlash(p.correct ? 'good' : 'bad') : s.flash,
@@ -636,7 +641,14 @@ export const useStore = create<GameState>((set, get) => ({
     sim.finished = true;
     sim.finishPlace = p.place;
     sim.finishMs = p.finishMs;
-    set({ finished: { place: p.place, finishMs: p.finishMs, remaining: p.remaining }, finishedIds: [...new Set([...s.finishedIds, p.playerId])], quiz: null, cards: null, flash: null });
+    set({
+      finished: { place: p.place, finishMs: p.finishMs, remaining: p.remaining },
+      finishedIds: [...new Set([...s.finishedIds, p.playerId])],
+      finishMsById: { ...s.finishMsById, [p.playerId]: p.finishMs },
+      quiz: null,
+      cards: null,
+      flash: null,
+    });
   },
   toggleSpectator: () => set((s) => ({ spectator: !s.spectator })),
   onMatchEnd: (p) => {
@@ -675,6 +687,7 @@ export const useStore = create<GameState>((set, get) => ({
       flash: null,
       finished: null,
       finishedIds: [],
+      finishMsById: {},
       spectator: false,
       fx: null,
       shieldUntil: null,

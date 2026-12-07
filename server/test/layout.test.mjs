@@ -295,7 +295,28 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
   const sites = meteorSites(seed, 52.8, 1200);
   check('meteor sites are deterministic', JSON.stringify(sites) === JSON.stringify(meteorSites(seed, 52.8, 1200)) && sites.length > 10, `${sites.length} sites`);
   check('meteor sites lie in the caldera (75–100 %) and inside the river', sites.every((m) => m.z <= -900 + 1e-6 && m.z >= -1185 && Math.abs(m.x) <= 52.8 - 2.6 + 1e-6), `z ${sites[0].z} … ${sites[sites.length - 1].z}`);
-  check('meteor periods are 7–13 s with the first impact after 1.5 s', sites.every((m) => m.period >= METEOR_PERIOD_MIN_S - 1e-6 && m.period <= METEOR_PERIOD_MAX_S + 1e-6 && m.phase >= 1.5));
+  // Request #12: every site shares ONE period (sized so ≤ 4 sites are live at once), phases evenly spread, first impact ≥ 1.5 s
+  check('#12 meteor schedule: one shared period = max(7 s, n × 2.8 s / 4), phases evenly spread (period / n apart), first impact after 1.5 s',
+    sites.every((m) => m.period >= METEOR_PERIOD_MIN_S - 1e-6 && m.period === sites[0].period && m.phase >= 1.5) && Math.abs(sites[0].period - Math.max(METEOR_PERIOD_MIN_S, Math.ceil((sites.length * 2.8 / 4) * 10) / 10 + 0.1)) < 1e-6
+    && new Set(sites.map((m) => Math.round(m.phase * 100))).size === sites.length && (() => {
+      const ph = sites.map((m) => m.phase).sort((a, b) => a - b);
+      const gap = sites[0].period / sites.length;
+      return ph.every((v, i) => Math.abs(((i === ph.length - 1 ? ph[0] + sites[0].period : ph[i + 1]) - v) - gap) < 0.02);
+    })(), `period ${sites[0].period} s × ${sites.length} sites (phases ${(sites[0].period / sites.length).toFixed(2)} s apart)`);
+  {
+    // brute-force the guarantee: ≤ METEOR_MAX_ACTIVE sites live (warning/fall/impact/splash) at ANY instant
+    let maxLive = 0;
+    for (const seed of SEEDS) for (const len of [1200, TRACK_LENGTH]) {
+      const ss = meteorSites(seed, riverHalfWidth(9), len);
+      for (let t = 0; t < 400; t += 0.05) {
+        let live = 0;
+        for (const s of ss) if (meteorPhaseAt(s, t).stage !== 'none') live++;
+        if (live > maxLive) maxLive = live;
+      }
+    }
+    const C12 = await import('../../shared/constants.ts');
+    check('#12 meteor schedule guarantees ≤ 4 simultaneous live meteors (7 seeds × 2 track lengths × 400 s at 20 Hz)', maxLive <= C12.METEOR_MAX_ACTIVE && maxLive >= 2, `max ${maxLive} live`);
+  }
   const site = sites[3];
   const at = (t) => meteorPhaseAt(site, t);
   const k = Math.floor(1000 / site.period); // a late cycle so t ≫ 0
@@ -419,8 +440,8 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
       /portals: portalSites\(seed, halfWidth, TRACK_LENGTH\)/.test(rooms) && /st\.portal !== undefined/.test(rooms) && /this\.teleportThroughPortal\(p, Number\(st\.portal\)/.test(rooms) && /now < p\.portalCooldownUntil\) return null/.test(rooms) && /portalOutcome\(m\.seed, site\.id, p\.id, p\.portalCount, m\.halfWidth\)/.test(rooms) && /applyPortalOutcome\(o, p\.x, p\.progress, TRACK_LENGTH, m\.halfWidth\)/.test(rooms) && /p\.portalCooldownUntil = now \+ PORTAL_COOLDOWN_MS/.test(rooms) && /emit\('portal:teleport'/.test(rooms) && /airborne = brain\.jumpUntil > now \|\| p\.portalGraceUntil > now/.test(rooms));
     check('#10 client: Sim detects active gates, asks the server (player:state {portal}), gets 1.2 s hazard immunity, store applies portal:teleport',
       /portalPhaseAt\(site, tMatch\)\.stage !== 'active'/.test(simSrc) && /socket\.emit\('player:state', \{[^}]*portal: site\.id \}\)/.test(simSrc) && /airborne \|\| portalGrace \? NOTHING/.test(simSrc) && /portalGraceUntil/.test(simState) && /onPortalTeleport: \(p\) => \{/.test(store) && /sim\.portalGraceUntil = performance\.now\(\) \+ PORTAL_GRACE_MS/.test(store) && /sim\.flashWarpAt = performance\.now\(\)/.test(store) && /socket\.on\('portal:teleport'/.test(readFileSync(new URL('../../client/src/socket.ts', import.meta.url), 'utf8')));
-    check('#10 FX: bigger warhead + twin-spiral trail + muzzle flash, rocket blast dome + ≥ 25 droplets + "BÙM!", 3 staggered sonic rings + spray, egg burst + fragments, HUD flashes',
-      /FX_ROCKET_WARHEAD_R/.test(combat) && /capsuleGeometry args=\{\[FX_ROCKET_WARHEAD_R/.test(combat) && /TRAIL_N \* 2/.test(combat) && /BÙM!/.test(combat) && C.FX_ROCKET_DROPLETS >= 25 && C.FX_SONIC_RINGS === 3 && /FX_SONIC_RING_STAGGER_MS/.test(combat) && /FX_EGG_FRAGMENTS/.test(combat) && /rocketBlasts/.test(combat) && /eggBursts/.test(combat) && /sonicBlasts/.test(combat) && /launches/.test(combat) && /ScreenFlashes/.test(hud) && /animate-warp-flash/.test(hud) && /animate-rocket-flash/.test(hud));
+    check('#10 FX (as slimmed by #12): bigger warhead + twin-spiral trail + muzzle flash, rocket blast + droplets + "BÙM!", 3 staggered sonic rings + spray, egg burst + fragments, HUD flashes',
+      /FX_ROCKET_WARHEAD_R/.test(combat) && /capsuleGeometry args=\{\[FX_ROCKET_WARHEAD_R/.test(combat) && /TRAIL_N \* 2/.test(combat) && /BÙM!/.test(combat) && C.FX_ROCKET_DROPLETS === C.FX_BURST_PARTICLES && C.FX_SONIC_RINGS === 3 && /FX_SONIC_RING_STAGGER_MS/.test(combat) && /FX_EGG_FRAGMENTS/.test(combat) && /rocketBlasts/.test(combat) && /eggBursts/.test(combat) && /sonicBlasts/.test(combat) && /launches/.test(combat) && /ScreenFlashes/.test(hud) && /animate-warp-flash/.test(hud) && /animate-rocket-flash/.test(hud));
     check('#10 FX: camera kick on launch (FOV), shake on impact, sub-bass + noise layers in sfx', /sim\.rocketLaunchAt = performance\.now\(\)/.test(store) && /FX_ROCKET_KICK/.test(store) && /FX_ROCKET_SHAKE_RADIUS/.test(store) && /FX_SONIC_SHAKE/.test(store) && /private sub\(/.test(sfx) && /private noise\(/.test(sfx) && /rocketBlast\(\) \{/.test(sfx) && /eggBurst\(\) \{/.test(sfx) && /warp\(/.test(sfx));
     check('#10 portals render: magic circle + beams + runes telegraph, purple/cyan vortex gate with suction, departure/arrival bursts, mounted in the scene',
       /CIRCLE_GEO = \(\(\) => \{/.test(portalsTsx) && /new THREE\.CylinderGeometry\(0\.07, 0\.16, 1, 6, 1, true\)/.test(portalsTsx) && /FRAME_GEO = new THREE\.TorusGeometry\(/.test(portalsTsx) && /#A855F7/.test(JSON.stringify(C.PORTAL_COLORS)) && /#06B6D4/.test(JSON.stringify(C.PORTAL_COLORS)) && /suction/.test(portalsTsx) && /portalWarps/.test(portalsTsx) && /<Portals sites=\{portals\} \/>/.test(scene));
@@ -489,8 +510,8 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
       C.RENDER_WINDOW.behind === 25 && C.RENDER_WINDOW.ahead === 130 && /export function packWindow/.test(windowSrc) && /export function windowRange/.test(windowSrc) && /export function inWindow/.test(windowSrc)
       && /packWindow\(rockRef\.current/.test(obstacles) && /windowRange\(zKeys\.logs\)/.test(obstacles) && /packWindow\(hubRef\.current/.test(newObstacles) && /windowRange\(zKeys\.mines\)/.test(newObstacles)
       && /packWindow\(ref\.current, keys/.test(environment) && /windowRange\(buoyZ/.test(buoys) && /inWindow\(cur\.current\.z/.test(remote) && /inWindow\(site\.z/.test(portalsTsx) && /inWindow\(site\.z/.test(meteors) && /inWindow\(-signs\[i\]/.test(gates));
-    check('#11 global particle cap 100 (drop-oldest, analytic), splash trails are low priority, ducks/props share geometries + Lambert materials',
-      C.PARTICLE_CAP === 100 && /const N = PARTICLE_CAP/.test(particles) && /export function emitLow/.test(particles) && /export function emitParticle/.test(particles) && /emitLow\(/.test(effects) && /emitParticle\(/.test(combat) && /emitParticle\(/.test(portalsTsx) && /<ParticleRing \/>/.test(scene)
+    check('#11 global particle cap (drop-oldest, analytic; 100 → 36 in #12), splash trails are low priority, ducks/props share geometries + Lambert materials',
+      C.PARTICLE_CAP === 36 && /const N = PARTICLE_CAP/.test(particles) && /export function emitLow/.test(particles) && /export function emitParticle/.test(particles) && /emitLow\(/.test(effects) && /emitParticle\(/.test(combat) && /emitParticle\(/.test(portalsTsx) && /<ParticleRing \/>/.test(scene)
       && /const GEO = \{/.test(duck) && /const bodyMats = new Map/.test(duck) && /meshLambertMaterial/.test(obstacles) && /meshLambertMaterial/.test(newObstacles) && /MeshLambertMaterial/.test(environment));
     check('#11 zero-allocation frame loops: no new THREE.Vector3 / setState / Object.values / new Set() inside the Sim, Combat and Duck useFrame bodies',
       !/new THREE\./.test(frameBody(simTsx, 'useFrame((_, rawDt) => {')) && !/setState\(/.test(simTsx) && !/new THREE\./.test(frameBody(combat, 'useFrame((state, rawDt) => {')) && !/setState\(/.test(combat) && !/Object\.values\(s\.projectiles\)/.test(combat) && !/new Set</.test(combat) && !/\.filter\(/.test(frameBody(combat, 'useFrame((state, rawDt) => {')) && !/new THREE\./.test(frameBody(duck, 'useFrame(({ clock }) => {')));
@@ -498,7 +519,7 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
       C.SNAPSHOT_INTERVAL_MS >= 66 && C.SNAPSHOT_INTERVAL_MS <= 83 && /const r2 = \(v: number\) => Math\.round\(v \* 100\) \/ 100/.test(rooms) && /x: r2\(p\.x\)/.test(rooms) && /speed: r2\(p\.speed\)/.test(rooms) && /'players:states'/.test(rooms));
   }
 
-  // ---- Request #12: the countdown to the next question starts right after the card pick ----
+  // ---- Request #11b: the countdown to the next question starts right after the card pick ----
   {
     const C = await import('../../shared/constants.ts');
     const { readFileSync } = await import('node:fs');
@@ -506,17 +527,78 @@ check('4 biomes → zones are equal quarters of the track', BIOMES.length === 4 
     const types = readFileSync(new URL('../../shared/types.ts', import.meta.url), 'utf8');
     const store = readFileSync(new URL('../../client/src/store.ts', import.meta.url), 'utf8');
     const hud = readFileSync(new URL('../../client/src/components/HUD.tsx', import.meta.url), 'utf8');
-    check('#12 a question closes once every CONNECTED human has answered and resolved the card offer (maybeCloseQuiz: picks + fallback), never on a timer after the last answer',
+    check('#11b a question closes once every CONNECTED human has answered and resolved the card offer (maybeCloseQuiz: picks + fallback), never on a timer after the last answer',
       /private maybeCloseQuiz\(now: number\)/.test(rooms) && /!quiz\.answered\.has\(id\) \|\| p\.cardOffer !== null/.test(rooms) && /p\.isBot \|\| p\.finished \|\| !p\.connected\) return false/.test(rooms)
-      && /this\.maybeCloseQuiz\(now\); \/\/ Request #12: the countdown starts as soon as the last human has chosen a card/.test(rooms) && /this\.maybeCloseQuiz\(now\);\n  \}\n\n  \/\*\*\n   \* Request #12/.test(rooms) && /QUIZ_EARLY_CLOSE_DELAY_MS/.test(rooms) === false && !('QUIZ_EARLY_CLOSE_DELAY_MS' in C));
-    check('#12 the countdown is anchored to that close: nextQuizAt = close + QUIZ_INTERVAL_MS, and quiz:result already carries nextQuizAt (window bound + interval)',
+      && /this\.maybeCloseQuiz\(now\); \/\/ Request #11b: the countdown starts as soon as the last human has chosen a card/.test(rooms) && /this\.maybeCloseQuiz\(now\);\n  \}\n\n  \/\*\*\n   \* Request #11b/.test(rooms) && /QUIZ_EARLY_CLOSE_DELAY_MS/.test(rooms) === false && !('QUIZ_EARLY_CLOSE_DELAY_MS' in C));
+    check('#11b the countdown is anchored to that close: nextQuizAt = close + QUIZ_INTERVAL_MS, and quiz:result already carries nextQuizAt (window bound + interval)',
       /m\.nextQuizAt = nextQuizAt;/.test(rooms) && /const nextQuizAt = now \+ QUIZ_EVERY_MS;/.test(rooms) && (rooms.match(/nextQuizAt,\n\s*\};\n\s*this\.io\.to\(p\.socketId\)\.emit\('quiz:result'/g) ?? []).length === 1
       && /nextQuizAt: quiz\.endsAt \+ QUIZ_EVERY_MS,/.test(rooms) && /nextQuizAt: number;\/\*\* Server time \(ms\) of the next question/.test(types) === false && /nextQuizAt: number;/.test(types));
-    check('#12 bots still thinking when the question closes answer with their planned result instead of becoming timeouts',
+    check('#11b bots still thinking when the question closes answer with their planned result instead of becoming timeouts',
       /bots still "thinking" when the question closes answer right away/.test(rooms) && /if \(!p \|\| !p\.isBot \|\| p\.finished \|\| !p\.bot \|\| quiz\.answered\.has\(id\)\) continue;/.test(rooms) && /this\.offerCards\(p, idx === quiz\.q\.correctIndex, now\);/.test(rooms));
-    check('#12 client: quiz:result stores nextQuizAt, the HUD countdown shows only once the cards are gone (right after the pick) and never during the question',
+    check('#11b client: quiz:result stores nextQuizAt, the HUD countdown shows only once the cards are gone (right after the pick) and never during the question',
       /nextQuizAt: typeof p\.nextQuizAt === 'number' \? toLocal\(p\.nextQuizAt\) : s\.nextQuizAt,/.test(store) && /nextQuizSec !== null && !quiz && !cards && racing && !result && !finished/.test(hud) && /const cards = useStore\(\(s\) => s\.cards\);/.test(hud));
   }
+
+// ---- Request #12: ranking 100 % race order + no mid-race freezes (pools, caps, pre-warm) ----
+{
+  const { readFileSync } = await import('node:fs');
+  const { compareRankings } = await import('../../shared/ranking.ts');
+  const C = await import('../../shared/constants.ts');
+  const rooms = readFileSync(new URL('../src/rooms.ts', import.meta.url), 'utf8');
+  const hud = readFileSync(new URL('../../client/src/components/HUD.tsx', import.meta.url), 'utf8');
+  const store = readFileSync(new URL('../../client/src/store.ts', import.meta.url), 'utf8');
+  const combat = readFileSync(new URL('../../client/src/three/Combat.tsx', import.meta.url), 'utf8');
+  const meteors = readFileSync(new URL('../../client/src/three/Meteors.tsx', import.meta.url), 'utf8');
+  const biomes = readFileSync(new URL('../../client/src/three/Biomes3D.tsx', import.meta.url), 'utf8');
+  const effects = readFileSync(new URL('../../client/src/three/Effects.tsx', import.meta.url), 'utf8');
+  const portals = readFileSync(new URL('../../client/src/three/Portals.tsx', import.meta.url), 'utf8');
+  const particles = readFileSync(new URL('../../client/src/three/particles.tsx', import.meta.url), 'utf8');
+  const scene = readFileSync(new URL('../../client/src/three/RiverScene.tsx', import.meta.url), 'utf8');
+  const simTsx = readFileSync(new URL('../../client/src/three/Sim.tsx', import.meta.url), 'utf8');
+  const simTs = readFileSync(new URL('../../client/src/sim.ts', import.meta.url), 'utf8');
+  const sfx = readFileSync(new URL('../../client/src/lib/sfx.ts', import.meta.url), 'utf8');
+  const tailwind = readFileSync(new URL('../../client/tailwind.config.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../../client/src/index.css', import.meta.url), 'utf8');
+
+  // ---- ranking: pure race order, quiz score is display-only ----
+  const early = { finished: true, finishMs: 61_000, progress: 1, correct: 1 }; // fewer correct answers
+  const late = { finished: true, finishMs: 75_000, progress: 1, correct: 5 }; // more correct answers, slower
+  check('#12 comparator: finished racers first; among finished strictly ascending finishMs — the correct-answer count never matters',
+    compareRankings(early, late) < 0 && compareRankings(late, early) > 0 && compareRankings({ ...early, correct: 0 }, { ...late, correct: 99 }) < 0);
+  check('#12 comparator: exact same finishMs → server crossing order breaks the tie; unfinished → strictly descending progress, below every finisher',
+    compareRankings(early, { ...late, finishMs: 61_000 }, 1, 2) < 0 && compareRankings({ ...late, finishMs: 61_000 }, early, 2, 1) > 0
+    && compareRankings({ finished: false, finishMs: 0, progress: 0.99, correct: 9 }, late) > 0 && compareRankings({ finished: false, finishMs: 0, progress: 0.9 }, { finished: false, finishMs: 0, progress: 0.95, correct: 0 }) > 0);
+  check('#12 server: buildRankings sorts with the shared comparator (finishMs + crossing order), never by correct answers',
+    /import \{ compareRankings \} from '\.\.\/\.\.\/shared\/ranking';/.test(rooms) && /list\.sort\(\(a, b\) => compareRankings\(a, b, finishOrder\.get\(a\.id\) \?\? 0, finishOrder\.get\(b\.id\) \?\? 0\)\);/.test(rooms)
+    && /finishOrder\.set\(p\.id, p\.place\);/.test(rooms) && /finishMs: p\.finishMs,/.test(rooms) && !/return b\.correct - a\.correct/.test(rooms));
+  check('#12 client: live "Hạng X/Y" standings use the SAME comparator via finishMsById (store records every finish time)',
+    /import \{ compareRankings \} from '@shared\/ranking';/.test(hud) && /finishMs: finishMsById\[a\.id\] \?\? 0/.test(hud) && /finishMsById: \{ \.\.\.s\.finishMsById, \[p\.playerId\]: p\.finishMs \}/.test(store) && /finishedIds\.indexOf\(a\.id\),\s*finishedIds\.indexOf\(b\.id\),/.test(hud));
+
+  // ---- FX budget: hard caps ----
+  check('#12 caps: ≤ 36 live particles scene-wide, 6–8 per burst, pools of 4 rockets / 4 shockwave rings, ≤ 25 weather particles, ≤ 4 meteors, 80 ms sfx cooldown',
+    C.PARTICLE_CAP <= 36 && C.FX_BURST_PARTICLES >= 6 && C.FX_BURST_PARTICLES <= 8 && C.FX_POOL_ROCKETS === 4 && C.FX_POOL_RINGS === 4 && C.WEATHER_PARTICLES <= 25 && C.METEOR_MAX_ACTIVE <= 4 && C.SFX_COOLDOWN_MS === 80
+    && C.FX_ROCKET_DROPLETS === C.FX_BURST_PARTICLES && C.FX_SONIC_SPRAY === C.FX_BURST_PARTICLES && C.FX_EGG_FRAGMENTS === C.FX_BURST_PARTICLES,
+    `cap ${C.PARTICLE_CAP} · burst ${C.FX_BURST_PARTICLES} · weather ${C.WEATHER_PARTICLES} · meteors ${C.METEOR_MAX_ACTIVE} · sfx ${C.SFX_COOLDOWN_MS} ms`);
+  check('#12 every burst emitter uses FX_BURST_PARTICLES (rock chips, mine/meteor burst, portal warp, meteor embers, bump sparks) and the ring buffer is sized by PARTICLE_CAP',
+    /const ROCK_CHIPS = FX_BURST_PARTICLES/.test(effects) && /const BURST_N = FX_BURST_PARTICLES/.test(effects) && /const WARP_N = FX_BURST_PARTICLES/.test(portals) && /const EMBER_N = FX_BURST_PARTICLES/.test(meteors)
+    && /seeds\(FX_BURST_PARTICLES, 5, 1\.5, 4, 2, 5\)/.test(combat) && /const N = PARTICLE_CAP;/.test(particles));
+  check('#12 explosion = 1 expanding shockwave ring + ≤ 8 particles: Combat blast pool is a flat ring on module-level shared geometry (no dome / inner core), rockets pool = 4, every pool pre-mounted hidden',
+    /const BLAST_RING_GEO = \(\(\) => \{/.test(combat) && /geometry=\{BLAST_RING_GEO\}/.test(combat) && /material=\{BLAST_RING_MATS\[i\]\}/.test(combat) && !/blastDomes|blastInners|sphereGeometry args=\{\[1, 18, 12/.test(combat)
+    && /const ROCKET_POOL = FX_POOL_ROCKETS/.test(combat) && /const BLAST_POOL = FX_POOL_RINGS/.test(combat) && (combat.match(/visible=\{false\}/g) ?? []).length >= 6 && !/\? \(\s*<group|\? <mesh/.test(combat));
+  check('#12 meteors: fixed pool of METEOR_MAX_ACTIVE kits with module-level shared geometries, kits assigned to live sites in useFrame (no per-site mount)',
+    /const POOL = METEOR_MAX_ACTIVE/.test(meteors) && /Array\.from\(\{ length: POOL \}/.test(meteors) && !/sites\.map/.test(meteors) && /const RING_GEO = \(\(\) => \{/.test(meteors) && /const ROCK_GEO = new THREE\.IcosahedronGeometry/.test(meteors) && /g\.visible = false;\s*kitSite\.current\[i\] = -1;/.test(meteors));
+  check('#12 weather: ONE pre-mounted Points of WEATHER_PARTICLES with shared geometry + material (no per-kind 420/700/260 clouds, no React state), hidden outside the weather zones',
+    /const N = WEATHER_PARTICLES/.test(biomes) && /geometry=\{WEATHER_GEO\} material=\{WEATHER_MAT\} visible=\{false\}/.test(biomes) && (biomes.match(/<points/g) ?? []).length === 1 && !/sand: 420|snow: 700|ember: 260|COUNTS/.test(biomes) && /pts\.visible = false;/.test(biomes));
+  check('#12 no CSS filter / blur / hue-rotate flashes: warp-flash & rocket-flash are opacity-only, ScreenFlashes has no React interval, the sandstorm veil is static',
+    !/filter:|hue-rotate|blur\(/.test(tailwind.slice(tailwind.indexOf("'rocket-flash'"), tailwind.indexOf("'impact-pop'"))) && /'warp-flash': \{ '0%': \{ opacity: '1' \}, '100%': \{ opacity: '0' \} \}/.test(tailwind)
+    && !/setInterval|useState/.test(hud.slice(hud.indexOf('function ScreenFlashes'), hud.indexOf('const PORTAL_COLORS_FLASH'))) && /Request #12 — no React ticker/.test(hud) && !/animation: sand-drift|@keyframes sand-drift/.test(css));
+  check('#12 sfx: one lazily created AudioContext + an 80 ms per-sound cooldown gate at the top of every public method',
+    /private gate\(key: string\): boolean/.test(sfx) && /now - prev < SFX_COOLDOWN_MS/.test(sfx) && (sfx.match(/if \(!this\.gate\('[a-zA-Z]+'\)\) return;/g) ?? []).length >= 25 && (sfx.match(/new Ctor\(\)/g) ?? []).length === 1);
+  check('#12 shaders pre-warmed once at load: gl.compile(scene, camera) in <Precompile /> mounted last in RiverScene, cost logged on sim.shadersCompiledMs',
+    /gl\.compile\(scene, camera\);/.test(scene) && /function Precompile\(\)/.test(scene) && scene.indexOf('<Precompile />') > scene.indexOf('<CameraRig />') && /shadersCompiledMs: 0/.test(simTs));
+  check('#12 camera: explosions give a small nudge, not a shake (rocket 0.5, mine 0.5 / 300 ms, meteor 0.6 / 400 ms)',
+    C.FX_ROCKET_SHAKE === 0.5 && /sim\.shakeAmp = 0\.5; \/\/ Request #12/.test(simTsx) && /sim\.shakeUntil = now \+ 300;/.test(simTsx) && /sim\.shakeAmp = 0\.6; \/\/ Request #12/.test(simTsx) && /sim\.shakeUntil = now \+ 400;/.test(simTsx));
+}
 
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} layout checks passed`);

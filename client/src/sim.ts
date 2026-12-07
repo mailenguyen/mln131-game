@@ -93,6 +93,8 @@ export const sim = {
   flashCyanAt: 0,
   flashWhiteAt: 0,
   flashWarpAt: 0,
+  /** Request #12 diagnostics: ms the one-off scene shader pre-compile took at load (0 = not run yet) */
+  shadersCompiledMs: 0,
   /** This duck crossed the finish line: place is locked, it coasts, no hazards/quiz/cards/state reports */
   finished: false,
   finishPlace: 0,

@@ -1,5 +1,7 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
+import { useThree } from '@react-three/fiber';
 import { useStore } from '../store';
+import { sim } from '../sim';
 import { generateLayout } from '@shared/obstacles';
 import { Water } from './Water';
 import { Environment } from './Environment';
@@ -63,9 +65,33 @@ export function RiverScene() {
         ))}
       <SiphonBeams />
       <Combat />
-      {/* Request #11: the single global burst-particle cloud (cap 100) */}
+      {/* Requests #11/#12: the single global burst-particle cloud (cap 36) */}
       <ParticleRing />
       <CameraRig />
+      {/* last: compiles every program in the graph (hidden pools included) once, at load */}
+      <Precompile />
     </>
   );
+}
+
+/**
+ * Request #12 — shader pre-warm. `gl.compile(scene, camera)` walks the WHOLE scene graph (visible or not)
+ * and compiles every material program up front, so the first rocket blast / mine explosion / meteor /
+ * weather switch never pays a multi-frame shader compile mid-race. Runs once after the full scene graph
+ * is committed (useLayoutEffect, last child) and before the first rendered frame; the cost is logged on
+ * `sim.shadersCompiledMs` for the probes.
+ */
+function Precompile() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  useLayoutEffect(() => {
+    const t0 = performance.now();
+    try {
+      gl.compile(scene, camera);
+    } finally {
+      sim.shadersCompiledMs = Math.round(performance.now() - t0);
+    }
+  }, [gl, scene, camera]);
+  return null;
 }

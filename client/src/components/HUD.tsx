@@ -7,6 +7,7 @@ import { DURATIONS, EFFECT_INFO, LOG_SPEED_MULT, LOG_STUMBLE_MS, PAD_DURATION_MS
 import { formatTime } from '../lib/format';
 import { sfx } from '../lib/sfx';
 import { sim } from '../sim';
+import { compareRankings } from '@shared/ranking';
 import { input } from '../input';
 import { CardPick } from './CardPick';
 
@@ -200,37 +201,28 @@ function MudOverlay({ fade }: { fade: number }) {
  *  - cyan: a Tên Lửa Nước exploded nearby / on you
  *  - white: you were knocked back by Súng Sóng Âm
  *  - violet/cyan "warp": you just went through a Cổng Dịch Chuyển (paired with the FOV punch)
+ *
+ * Request #12 — no React ticker and no CSS filter / blur: the fade is a plain opacity keyframe animation
+ * (tailwind `rocket-flash` / `victim-flash` / `warp-flash`) that plays on its own; this component only
+ * decides on the HUD's regular 10 Hz re-render whether a layer is still inside its lifetime, so a burst
+ * of explosions costs at most one mounted <div> per flash and zero extra React work.
  */
 const WARP_MS = 700;
 function ScreenFlashes() {
   // the timestamps live on the mutable sim (written from the socket handlers, no React re-render)
-  const [, force] = useState(0);
-  useEffect(() => {
-    // re-render every 40 ms while a flash could be alive, so the fade tracks the timestamps
-    const alive = () => Math.max(sim.flashCyanAt, sim.flashWhiteAt, sim.flashWarpAt) > performance.now() - WARP_MS;
-    if (!alive()) return;
-    const iv = setInterval(() => force((n) => n + 1), 40);
-    return () => clearInterval(iv);
-  });
-  const flashCyanAt = sim.flashCyanAt;
-  const flashWhiteAt = sim.flashWhiteAt;
-  const flashWarpAt = sim.flashWarpAt;
   const now = performance.now();
-  const layers: { key: string; cls: string; bg: string; k: number }[] = [];
-  const cy = now - flashCyanAt;
-  if (cy >= 0 && cy < FX_ROCKET_FLASH_MS) layers.push({ key: 'cy', cls: 'animate-rocket-flash', bg: 'radial-gradient(ellipse at center, rgba(125,211,252,0) 40%, rgba(125,211,252,0.85) 100%)', k: 1 - cy / FX_ROCKET_FLASH_MS });
-  const wh = now - flashWhiteAt;
-  if (wh >= 0 && wh < FX_SONIC_VICTIM_FLASH_MS) layers.push({ key: 'wh', cls: 'animate-victim-flash', bg: 'radial-gradient(ellipse at center, rgba(255,255,255,0.15) 30%, rgba(255,255,255,0.9) 100%)', k: 1 - wh / FX_SONIC_VICTIM_FLASH_MS });
-  const wp = now - flashWarpAt;
-  if (wp >= 0 && wp < WARP_MS) {
-    layers.push({ key: 'wp1', cls: 'animate-warp-flash', bg: `radial-gradient(ellipse at center, ${PORTAL_COLORS_FLASH}0) 35%, ${PORTAL_COLORS_FLASH}0.8) 100%)`, k: 1 - wp / WARP_MS });
-    layers.push({ key: 'wp2', cls: 'animate-warp-flash', bg: `radial-gradient(ellipse at center, rgba(6,182,212,0) 55%, rgba(6,182,212,0.6) 100%)`, k: 1 - wp / WARP_MS });
+  const layers: { key: string; cls: string; bg: string }[] = [];
+  if (now - sim.flashCyanAt < FX_ROCKET_FLASH_MS) layers.push({ key: `cy-${sim.flashCyanAt}`, cls: 'animate-rocket-flash', bg: 'radial-gradient(ellipse at center, rgba(125,211,252,0) 40%, rgba(125,211,252,0.85) 100%)' });
+  if (now - sim.flashWhiteAt < FX_SONIC_VICTIM_FLASH_MS) layers.push({ key: `wh-${sim.flashWhiteAt}`, cls: 'animate-victim-flash', bg: 'radial-gradient(ellipse at center, rgba(255,255,255,0.15) 30%, rgba(255,255,255,0.9) 100%)' });
+  if (now - sim.flashWarpAt < WARP_MS) {
+    layers.push({ key: `wp1-${sim.flashWarpAt}`, cls: 'animate-warp-flash', bg: `radial-gradient(ellipse at center, ${PORTAL_COLORS_FLASH}0) 35%, ${PORTAL_COLORS_FLASH}0.8) 100%)` });
+    layers.push({ key: `wp2-${sim.flashWarpAt}`, cls: 'animate-warp-flash', bg: `radial-gradient(ellipse at center, rgba(6,182,212,0) 55%, rgba(6,182,212,0.6) 100%)` });
   }
   if (layers.length === 0) return null;
   return (
     <>
       {layers.map((l) => (
-        <div key={l.key} className={`pointer-events-none absolute inset-0 ${l.cls}`} style={{ background: l.bg, opacity: l.k }} />
+        <div key={l.key} className={`pointer-events-none absolute inset-0 ${l.cls}`} style={{ background: l.bg }} />
       ))}
     </>
   );
@@ -284,6 +276,7 @@ export function HUD() {
   const result = useStore((s) => s.result);
   const finished = useStore((s) => s.finished);
   const finishedIds = useStore((s) => s.finishedIds);
+  const finishMsById = useStore((s) => s.finishMsById);
   const spectator = useStore((s) => s.spectator);
   const toggleSpectator = useStore((s) => s.toggleSpectator);
   const weapon = useStore((s) => s.weapon);
@@ -305,17 +298,16 @@ export function HUD() {
       progress: states[p.id]?.progress ?? 0,
       x: states[p.id]?.x ?? p.x0,
     }))
-    // finished racers first, in finishing order; everyone else by distance covered
-    .sort((a, b) => {
-      const fa = finishedIds.indexOf(a.id);
-      const fb = finishedIds.indexOf(b.id);
-      if (fa !== -1 || fb !== -1) {
-        if (fa === -1) return 1;
-        if (fb === -1) return -1;
-        return fa - fb;
-      }
-      return b.progress - a.progress;
-    });
+    // Request #12 — the SAME race-order comparator as the final podium (shared/ranking.ts): finished racers
+    // first by finish time, everyone else by distance covered; quiz accuracy never plays a part
+    .sort((a, b) =>
+      compareRankings(
+        { finished: finishedIds.includes(a.id), finishMs: finishMsById[a.id] ?? 0, progress: a.progress },
+        { finished: finishedIds.includes(b.id), finishMs: finishMsById[b.id] ?? 0, progress: b.progress },
+        finishedIds.indexOf(a.id),
+        finishedIds.indexOf(b.id),
+      ),
+    );
   const myRank = standings.findIndex((s) => s.id === myId) + 1;
   // live count of racers still on the course (used by the finished badge)
   const stillRacing = payload.players.filter((p) => !gone.includes(p.id) && !finishedIds.includes(p.id)).length;
@@ -399,7 +391,7 @@ export function HUD() {
           </button>
         </div>
         <ProgressTrack players={standings} myId={myId} halfWidth={payload.halfWidth} />
-        {/* Request #12: shown once the cards are gone — the countdown to the next question starts right after the pick */}
+        {/* Request #11b: shown once the cards are gone — the countdown to the next question starts right after the pick */}
         {nextQuizSec !== null && !quiz && !cards && racing && !result && !finished && (
           <div className="rounded-full bg-slate-900/60 px-3 py-1 text-xs font-semibold text-white/85 ring-1 ring-white/10">
             ❓ Câu hỏi tiếp theo sau <span className="tabular text-duck-300">{nextQuizSec}s</span>

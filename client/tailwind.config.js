@@ -28,10 +28,10 @@ export default {
         'toast-in': { from: { opacity: '0', transform: 'translateY(-10px) scale(0.96)' }, to: { opacity: '1', transform: 'translateY(0) scale(1)' } },
         'speed-lines': { from: { opacity: '0.0' }, '50%': { opacity: '0.5' }, to: { opacity: '0.0' } },
         flash: { '0%': { opacity: '1' }, '100%': { opacity: '0' } },
-        // Request #10 — screen-edge flashes (opacity is also driven inline per frame)
-        'rocket-flash': { '0%': { opacity: '1', transform: 'scale(1)' }, '100%': { opacity: '0', transform: 'scale(1.04)' } },
+        // Request #10 — screen-edge flashes; Request #12: opacity-only (no filter / blur / hue-rotate per frame)
+        'rocket-flash': { '0%': { opacity: '1' }, '100%': { opacity: '0' } },
         'victim-flash': { '0%': { opacity: '1' }, '100%': { opacity: '0' } },
-        'warp-flash': { '0%': { opacity: '1', filter: 'hue-rotate(0deg)' }, '100%': { opacity: '0', filter: 'hue-rotate(60deg)' } },
+        'warp-flash': { '0%': { opacity: '1' }, '100%': { opacity: '0' } },
         'impact-pop': {
           '0%': { opacity: '0', transform: 'translate(-50%, -40%) scale(0.4) rotate(-6deg)' },
           '18%': { opacity: '1', transform: 'translate(-50%, -55%) scale(1.35) rotate(3deg)' },

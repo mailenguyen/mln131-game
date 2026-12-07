@@ -401,9 +401,11 @@ await step('Mù Đường: 10 near-opaque splatters over the sightline for 4 s, 
   const after = await host.evaluate(() => document.querySelectorAll('[data-mud]').length);
   if (after !== mud.blobs - 1) throw new Error(`wipe failed: ${mud.blobs} → ${after}`);
   await host.screenshot({ path: `${SHOT}/78b-mud-wiped.png` });
-  await host.evaluate(() => { window.__duckStore.getState().applyEffect({ kind: 'leak', durationMs: 60000 }, false); });
-  // the speed eases toward its target per rendered frame; headless frames can take > 0.5 s → poll up to 5 s
-  await host.waitForFunction(() => { const sp = window.__duckSim.speed; return sp > 7.5 && sp < 8.6; }, null, { timeout: 5000, polling: 100 }).catch(() => {});
+  // the speed eases toward its target PER RENDERED FRAME (dt clamped to 0.1 s) and headless runs at 1–3 fps: after
+  // the stun of the previous step it may still be crawling back from 0 → start from the base speed so the eased
+  // value converges on the leak target (10 × 0.8 = 8) within a couple of frames, then allow 15 s anyway
+  await host.evaluate(() => { window.__duckSim.speed = 10; window.__duckStore.getState().applyEffect({ kind: 'leak', durationMs: 60000 }, false); });
+  await host.waitForFunction(() => { const sp = window.__duckSim.speed; return sp > 7.5 && sp < 8.6; }, null, { timeout: 15000, polling: 100 }).catch(() => {});
   const leak = await host.evaluate(() => ({ on: window.__duckSim.leak, speed: window.__duckSim.speed, text: document.body.innerText.includes('Rò Rỉ') }));
   await host.screenshot({ path: `${SHOT}/79-leak.png` });
   if (!leak.on || !(leak.speed > 7.5 && leak.speed < 8.6)) throw new Error('leak speed wrong: ' + JSON.stringify(leak));
@@ -449,7 +451,7 @@ await step('remote duck shows the armed-weapon marker', async () => {
 const RESET_ALL = async () => {
   for (const page of [host, guest]) await page.evaluate(() => new Promise((res) => window.__duckSocket.emit('test:resetFighter', {}, res)));
 };
-await step('#10 rocket FX: muzzle flash + twin-spiral trail on launch, "BÙM!" + dome + droplets + cyan flash on impact', async () => {
+await step('#10/#12 rocket FX: muzzle flash + twin-spiral trail on launch, "BÙM!" + shockwave ring + 8 droplets + cyan flash + small nudge on impact (no page errors)', async () => {
   await RESET_ALL();
   await place(guest, 950, 2);
   await place(host, 920, 0);
@@ -480,7 +482,8 @@ await step('#10 rocket FX: muzzle flash + twin-spiral trail on launch, "BÙM!" +
   await host.screenshot({ path: `${SHOT}/82-rocket-impact-bum.png` });
   clearInterval(await host.evaluate(() => window.__fxIv));
   if (!(launch.launches >= 1 && launch.rocketLaunchAt && launch.shake >= 0.5)) throw new Error('no muzzle flash / camera kick on launch: ' + JSON.stringify(launch));
-  if (!(blast.blasts >= 1 && blast.flash && blast.shake >= 1)) throw new Error('no rocket blast / cyan flash / shake on impact: ' + JSON.stringify(blast));
+  // #12: the impact is a brief nudge (FX_ROCKET_SHAKE 0.5), not the old 1.6 shake; the blast must also be a MINE-free rocket blast
+  if (!(blast.blasts >= 1 && blast.flash && blast.shake >= 0.4)) throw new Error('no rocket blast / cyan flash / camera nudge on impact: ' + JSON.stringify(blast));
   // the popup is driven per rendered frame (1–2 fps headless) → informational when a frame skipped its 1.1 s life
   if (!blast.label || !blast.label.sprite) console.log('   ("BÙM!" sprite not sampled in a frame — blast, flash and shake were verified)');
   return JSON.stringify({ launch, blast });
@@ -568,7 +571,7 @@ await step('#10 portals: 2 s telegraph (magic circle + beams + runes) → 8 s vo
       if (Math.abs(p.x - sx) < 1 && Math.abs(p.z - sz) < 1 && o.geometry?.type === 'RingGeometry' && o.visible && o.material?.opacity > 0.1) found = true;
     });
     return found ? true : null;
-  }, [site.x, site.z], { timeout: 12000, polling: 100 }).then(() => true).catch(() => false);
+  }, [site.x, site.z], { timeout: Math.round((site.period + 4) * 1000), polling: 100 }).then(() => true).catch(() => false); // a full portal cycle (telegraph 2 s / gate 8 s per period)
   await host.screenshot({ path: `${SHOT}/87-portal-telegraph.png` });
   const gate = await host.waitForFunction(([sx, sz]) => {
     let found = false;
@@ -578,7 +581,7 @@ await step('#10 portals: 2 s telegraph (magic circle + beams + runes) → 8 s vo
       if (Math.abs(p.x - sx) < 1 && Math.abs(p.z - sz) < 1 && o.geometry?.type === 'TorusGeometry' && o.visible && o.material?.opacity > 0.5) found = true;
     });
     return found ? true : null;
-  }, [site.x, site.z], { timeout: 12000, polling: 100 }).then(() => true).catch(() => false);
+  }, [site.x, site.z], { timeout: Math.round((site.period + 4) * 1000), polling: 100 }).then(() => true).catch(() => false); // a full portal cycle (telegraph 2 s / gate 8 s per period)
   await host.screenshot({ path: `${SHOT}/88-portal-active.png` });
   if (!telegraph) throw new Error('telegraph (magic circle) never appeared near the portal site');
   if (!gate) throw new Error('vortex gate never appeared near the portal site');
@@ -645,11 +648,27 @@ await step('#11 local duck: NO overhead nametag in the DOM — golden waterline 
   return JSON.stringify(r);
 });
 
-await step('#11 opponent nametags: sprite tag for a duck 10 m ahead · hidden beyond 45 m · hidden when behind · faded over the centre lane', async () => {
+await step('#11 opponent nametags: sprite tag for a duck 10 m ahead · hidden beyond 45 m · hidden when behind · faded over the centre lane (quiz overlay auto-dismissed)', async () => {
   await RESET_ALL();
+  // Opponent tags are HIDDEN on purpose while the quiz / card overlay is up (overlayActive). Neither page
+  // answers here, so a question would stay open for the whole 20 s window → install a host-side auto-responder
+  // (answer + pick a harmless card) so the overlay is only up for a frame after each question.
+  await host.evaluate(() => {
+    if (window.__autoQuiz) return;
+    const PREF = ['shield', 'turbo', 'siphon', 'leak', 'wobble', 'slow', 'rocket', 'sonic', 'egg', 'mud', 'stun'];
+    window.__autoQuiz = setInterval(() => {
+      const st = window.__duckStore.getState();
+      const s = window.__duckSocket;
+      if (st.quiz && !window.__autoQuizAnswered) { window.__autoQuizAnswered = st.quiz.questionId; s.emit('quiz:answer', { questionId: st.quiz.questionId, index: 0 }); }
+      if (!st.quiz) window.__autoQuizAnswered = null;
+      if (st.cards && !window.__autoQuizPicked) { window.__autoQuizPicked = st.cards.pickId; s.emit('cards:pick', { pickId: st.cards.pickId, kind: PREF.find((k) => st.cards.pool.includes(k)) ?? st.cards.pool[0] }); }
+      if (!st.cards) window.__autoQuizPicked = null;
+    }, 100);
+  });
   // both ducks only ever move FORWARD (the server rejects backward progress): the host overtakes the guest for the "behind" case
   await place(guest, 1310, 4); // 10 m AHEAD of the host (larger z = further along the track), 4 m to the right
   await place(host, 1300, 0);
+  await host.waitForFunction(() => { const s = window.__duckStore.getState(); return s.quiz === null && s.cards === null; }, null, { timeout: 8000 }).catch(() => {});
   await host.bringToFront();
   // the host tab interpolates toward the guest's new snapshot (throttled rAF in headless) → poll on the position too
   const near = await pollTags(host, (tags) => tags.some((t) => t.opacity > 0.5 && Math.abs(t.wz + 1310) < 6 && Math.abs(t.wx - 4) < 3), 15000);
@@ -677,14 +696,14 @@ await step('#11 opponent nametags: sprite tag for a duck 10 m ahead · hidden be
   return JSON.stringify({ near: nearTags.length, far: 'hidden', behind: 'hidden', centreOpacity: centreTags.map((t) => t.opacity) });
 });
 
-await step('#11 particle budget: strict global cap of 100 alive particles (drop-oldest) when many bursts fire at once', async () => {
+await step('#11/#12 particle budget: strict global cap of 36 alive particles (drop-oldest) when many bursts fire at once, 8 per burst, no page errors', async () => {
   await host.bringToFront();
   await host.evaluate(() => {
     const st = window.__duckStore.getState();
     const s = window.__duckSim;
     const now = performance.now();
     const mk = (dx, dz, extra = {}) => ({ x: s.x + dx, z: s.z - dz, at: now, mine: false, id: 900 + Math.floor(Math.random() * 100), ...extra });
-    // 3 rocket blasts + 2 sonic blasts + 2 egg bursts = 3×34 + 2×40 + 2×16 = 202 particles requested at once
+    // 3 rocket blasts + 2 sonic blasts + 2 egg bursts = 7 × 8 = 56 particles requested at once (#12: 8 per burst)
     window.__duckStore.setState({ rocketBlasts: [mk(-3, 20), mk(3, 25), mk(0, 30)], sonicBlasts: [mk(0, 18, { ownerId: st.myId }), mk(2, 22, { ownerId: st.myId })], eggBursts: [mk(-2, 15), mk(2, 12)] });
   });
   // Combat's useFrame emits on its next frame (1–2 fps headless) → wait for burst particles specifically
@@ -692,9 +711,11 @@ await step('#11 particle budget: strict global cap of 100 alive particles (drop-
   const stats = await host.evaluate(() => window.__duckParticles());
   await host.screenshot({ path: `${SHOT}/93-particle-budget.png` });
   await host.evaluate(() => window.__duckStore.setState({ rocketBlasts: [], sonicBlasts: [], eggBursts: [] }));
-  if (stats.cap !== 100) throw new Error('particle cap is not 100: ' + JSON.stringify(stats));
-  if (stats.alive > 100) throw new Error('more than 100 particles alive: ' + JSON.stringify(stats));
-  if (stats.alive < 40) throw new Error('bursts did not emit into the ring: ' + JSON.stringify(stats));
+  if (stats.cap !== 36) throw new Error('particle cap is not 36 (#12): ' + JSON.stringify(stats));
+  if (stats.alive > 36) throw new Error('more than 36 particles alive: ' + JSON.stringify(stats));
+  if (stats.bursts < 8 || stats.bursts > 36) throw new Error('bursts did not emit (8 per event) into the ring: ' + JSON.stringify(stats));
+  const errs = logs.filter((l) => l.includes('PAGEERROR'));
+  if (errs.length) throw new Error('page errors during the bursts: ' + errs.join(' | '));
   return JSON.stringify(stats);
 });
 

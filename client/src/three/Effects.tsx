@@ -1,7 +1,7 @@
 import { useMemo, useRef, type MutableRefObject, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { SELF_MARKER, TRACK_LENGTH } from '@shared/constants';
+import { FX_BURST_PARTICLES, SELF_MARKER, TRACK_LENGTH } from '@shared/constants';
 import { useStore } from '../store';
 import type { DuckAnim } from './Duck';
 import { sim } from '../sim';
@@ -132,14 +132,14 @@ export function SiphonBeams() {
   );
 }
 
-const ROCK_CHIPS = 18;
+const ROCK_CHIPS = FX_BURST_PARTICLES; // Request #12: 18 → 8
 const ROCK_FX_MS = 700;
 const CHIP_GREY = new THREE.Color('#9CA3AF');
 const CHIP_WHITE = new THREE.Color('#FFFFFF');
 
 /**
  * Rock impact burst: grey stone chips + white splash flying out from the duck for ~0.7 s after a
- * rock hit (purely cosmetic). Emits ONCE per hit into the global particle ring (Request #11).
+ * rock hit (purely cosmetic). Emits ONCE per hit into the global particle ring (Requests #11/#12).
  */
 export function RockImpactFx() {
   const last = useRef(0);
@@ -157,13 +157,13 @@ export function RockImpactFx() {
   return null;
 }
 
-const BURST_N = 46;
-const BURST_MS = 850;
+const BURST_N = FX_BURST_PARTICLES; // Request #12: 46 → 8 (mine / meteor burst = a handful of sparks)
+const BURST_MS = 700;
 
 /**
- * Explosion burst around the local duck (Thủy Lôi Gai / meteor impact): fire-coloured sparks flying
- * outward and up with gravity, fading over ~0.85 s. Emits ONCE per hit into the global particle ring
- * (Request #11); replays whenever `sim[trigger]` changes (purely cosmetic).
+ * Explosion burst around the local duck (Thủy Lôi Gai / meteor impact): a handful of fire-coloured sparks
+ * flying outward and up with gravity, fading over ~0.7 s. Emits ONCE per hit into the global particle ring
+ * (Requests #11/#12: ≤ FX_BURST_PARTICLES sparks, no meshes mounted); replays whenever `sim[trigger]` changes.
  */
 export function BurstFx({ trigger, colors }: { trigger: 'mineHitAt' | 'meteorHitAt'; colors: string[] }) {
   const palette = useMemo(() => colors.map((c) => new THREE.Color(c)), [colors]);

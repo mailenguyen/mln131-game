@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { PORTAL_ACTIVE_MS, PORTAL_COLORS, PORTAL_RADIUS, PORTAL_WARNING_MS } from '@shared/constants';
+import { FX_BURST_PARTICLES, PORTAL_ACTIVE_MS, PORTAL_COLORS, PORTAL_RADIUS, PORTAL_WARNING_MS } from '@shared/constants';
 import { portalPhaseAt, type PortalSite } from '@shared/portals';
 import { useStore } from '../store';
 import { sim } from '../sim';
@@ -11,9 +11,9 @@ import { emitParticle } from './particles';
 const WARN_S = PORTAL_WARNING_MS / 1000;
 const ACTIVE_S = PORTAL_ACTIVE_MS / 1000;
 const WARP_MS = 900; // departure / arrival vortex burst lifetime
-const RUNES = 26; // swirling rune particles per site (telegraph)
-const SUCTION = 36; // inward-suction particles per active gate
-const WARP_N = 30; // particles per departure / arrival burst (emitted into the GLOBAL particle ring, Request #11)
+const RUNES = 10; // swirling rune particles per site (telegraph) — Request #12: 26 → 10
+const SUCTION = 12; // inward-suction particles per active gate — Request #12: 36 → 12
+const WARP_N = FX_BURST_PARTICLES; // particles per departure / arrival burst (GLOBAL particle ring, Requests #11/#12)
 const WARP_POOL = 4;
 const BEAMS = 6;
 

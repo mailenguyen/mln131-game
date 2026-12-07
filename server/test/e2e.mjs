@@ -181,10 +181,10 @@ async function main() {
   const hostResultP = waitFor(host, 'quiz:result', 5000);
   host.emit('quiz:answer', { questionId: q1.questionId, index: correctIdx });
   const hostResult = await hostResultP;
-  // ---- Request #12: the countdown to the next question is tied to the card picks, not to the answer window ----
+  // ---- Request #11b: the countdown to the next question is tied to the card picks, not to the answer window ----
   const hostNextIn = hostResult.nextQuizAt - Date.now();
   check(
-    '#12 quiz:result carries nextQuizAt (window bound + interval while the guest is still answering)',
+    '#11b quiz:result carries nextQuizAt (window bound + interval while the guest is still answering)',
     Number.isFinite(hostResult.nextQuizAt) && hostNextIn > 15000 && hostNextIn < 23000,
     `next question in ~${hostNextIn}ms`,
   );
@@ -243,7 +243,7 @@ async function main() {
   // the host has answered + picked, the guest has answered but NOT picked → the question must stay open
   const endedEarly = spy(host, 'quiz:ended');
   await sleep(700);
-  check('#12 question stays open while a connected human has not picked a card yet', endedEarly.got.length === 0);
+  check('#11b question stays open while a connected human has not picked a card yet', endedEarly.got.length === 0);
   endedEarly.stop();
 
   // prefer a plain debuff (stun/slow/wobble) so the snapshot assertion below is meaningful
@@ -258,10 +258,10 @@ async function main() {
   const lastPickAt = Date.now();
   const ended = await waitFor(host, 'quiz:ended', 6000);
   const endedAfterPick = Date.now() - lastPickAt;
-  check('#12 quiz ends as soon as the LAST human has picked a card', ended.answeredCount >= 2 && ended.totalCount === 3, `answered=${ended.answeredCount}/${ended.totalCount}`);
-  check('#12 …within a second of that pick (no 20 s window, no extra delay)', endedAfterPick < 1000, `${endedAfterPick}ms after the pick`);
+  check('#11b quiz ends as soon as the LAST human has picked a card', ended.answeredCount >= 2 && ended.totalCount === 3, `answered=${ended.answeredCount}/${ended.totalCount}`);
+  check('#11b …within a second of that pick (no 20 s window, no extra delay)', endedAfterPick < 1000, `${endedAfterPick}ms after the pick`);
   check(
-    '#12 countdown to the next question starts at the last pick (= QUIZ_INTERVAL_MS from now)',
+    '#11b countdown to the next question starts at the last pick (= QUIZ_INTERVAL_MS from now)',
     Math.abs(ended.nextQuizAt - ended.serverNow - 1500) <= 50 && ended.nextQuizAt - lastPickAt <= 1500 + endedAfterPick,
     `nextQuizAt-serverNow=${ended.nextQuizAt - ended.serverNow}ms`,
   );
@@ -449,6 +449,51 @@ async function main() {
   const toLobby = await emitAck(host, 'room:lobby');
   const lobbyState = await lobbyP;
   check('host returns everyone to lobby', toLobby.ok && lobbyState.room.status === 'lobby' && lobbyState.room.players.length === 3);
+
+  // ---------- Request #12: final ranking is 100 % race order (quiz score is display-only) ----------
+  // Third match: the host answers WRONG and crosses first; guest2 answers CORRECT (more correct answers)
+  // but crosses last (after the bot) → the host must still be #1, strictly by finishMs.
+  const ms3P = waitFor(host, 'match:start', 5000, (p) => p.matchId !== ms2.matchId);
+  const g2Start3P = waitFor(guest2, 'match:start', 5000, (p) => p.matchId !== ms2.matchId);
+  const start3 = await emitAck(host, 'room:start');
+  const ms3 = await ms3P;
+  await g2Start3P;
+  check('#12 third match starts from the lobby', start3.ok && ms3.players.length === 3);
+  const q3m = await waitFor(host, 'quiz:question', 8000); // first question of the third match (after its countdown)
+  const cIdx3 = bank.find((b) => b.question === q3m.question).correctIndex;
+  const hostRes3P = waitFor(host, 'quiz:result', 5000, (p) => p.questionId === q3m.questionId);
+  const g2Res3P = waitFor(guest2, 'quiz:result', 5000, (p) => p.questionId === q3m.questionId);
+  host.emit('quiz:answer', { questionId: q3m.questionId, index: (cIdx3 + 1) % 4 }); // wrong
+  guest2.emit('quiz:answer', { questionId: q3m.questionId, index: cIdx3 }); // correct
+  const [hostRes3, g2Res3] = await Promise.all([hostRes3P, g2Res3P]);
+  check('#12 host answered wrong, guest2 answered right', hostRes3.correct === false && g2Res3.correct === true);
+  const fin3HostP = waitFor(host, 'player:finished', 5000, (p) => p.playerId === hostId);
+  host.emit('player:state', { x: 0, progress: 1, speed: 12 });
+  const fin3Host = await fin3HostP;
+  const fin3BotP = waitFor(host, 'player:finished', 5000, (p) => p.playerId !== hostId && p.playerId !== guestId);
+  await emitAck(host, 'test:finishBot');
+  const fin3Bot = await fin3BotP;
+  await sleep(30); // a distinct millisecond for the last finisher (same-ms ties fall back to the crossing order)
+  const end3P = waitFor(guest2, 'match:end', 5000);
+  guest2.emit('player:state', { x: 0, progress: 1, speed: 12 });
+  const end3 = await end3P;
+  const rk = end3.rankings;
+  const rFirst = rk.find((r) => r.id === hostId);
+  const rLast = rk.find((r) => r.id === guestId);
+  check(
+    '#12 ranking by race order only: earlier finisher with FEWER correct answers ranks ABOVE a later finisher with MORE',
+    rk.length === 3 && rFirst.place === 1 && rLast.place === 3 && rFirst.correct < rLast.correct && rFirst.finishMs < rLast.finishMs && rk[0].id === hostId && rk[2].id === guestId,
+    rk.map((r) => `#${r.place} ${r.nickname} finish=${r.finishMs}ms correct=${r.correct}/${r.total}`).join(' | '),
+  );
+  check(
+    '#12 final standings ascend by finishMs (same-ms ties keep the crossing order), places 1..n, quiz stats kept as secondary info',
+    rk.every((r, i) => r.place === i + 1 && (i === 0 || rk[i - 1].finishMs <= r.finishMs)) && new Set(rk.map((r) => r.finishMs)).size === rk.length && rk[0].id === hostId && rk[1].id === fin3Bot.playerId && rk[2].id === guestId
+      && rk.every((r) => r.finished === true && typeof r.correct === 'number' && typeof r.total === 'number' && typeof r.accuracy === 'number') && rk[2].correct > rk[0].correct,
+    `${fin3Host.place}/${fin3Bot.place}/${rLast.place} · finishMs ${rk.map((r) => r.finishMs).join(' < ')} · correct ${rk.map((r) => r.correct).join('/')}`,
+  );
+  const lobby3P = waitFor(guest2, 'room:update', 5000, (p) => p.room.status === 'lobby');
+  await emitAck(host, 'room:lobby');
+  await lobby3P;
 
   // ---------- leave → host transfer ----------
   host.emit('room:leave');
@@ -830,7 +875,7 @@ async function combatMode() {
   // keep answering the quizzes that arrive meanwhile — never with a weapon card, so the slot is not replaced
   let holdRounds = 0;
   while (Date.now() - holdT0 < 21500) {
-    // both question waiters go up BEFORE the first await: with Request #12 the question stays open until the
+    // both question waiters go up BEFORE the first await: with Request #11b the question stays open until the
     // guest picks, so a guest waiter registered late would only fire on the NEXT question — by then the 4.5 s
     // fallback has consumed this offer and the pick would be rejected
     const qP = waitFor(host, 'quiz:question', 25000).catch(() => null);
